@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,9 +30,17 @@ jobs:
         run: python3 tool/patch_android.py
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release && cp build/app/outputs/flutter-apk/app-release.apk MeasurePlan.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: MeasurePlan-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish APK as release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: MeasurePlan build ${{ github.run_number }}
+          files: MeasurePlan.apk
+          make_latest: true
