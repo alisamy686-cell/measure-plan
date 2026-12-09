@@ -1,0 +1,212 @@
+import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect;
+
+import 'models.dart';
+
+/// Renderer-agnostic drawing primitives in model space (cm, y-down).
+/// The same list feeds the on-screen painter, the PDF and the DXF exporter.
+
+enum Layer {
+  roomFill, // light fill of the room interior (screen/PDF)
+  wallFill, // solid wall band (screen/PDF)
+  mask, // white patch that cuts openings into the wall band (screen/PDF)
+  walls, // wall outlines split at openings (DXF)
+  sketch, // walls of a room that is not closed yet
+  doors,
+  windows,
+  dims,
+  text,
+}
+
+enum TextSize { small, medium, large }
+
+abstract class Prim {
+  final Layer layer;
+  const Prim(this.layer);
+}
+
+class PPoly extends Prim {
+  final List<List<Offset>> rings; // even-odd fill
+  const PPoly(super.layer, this.rings);
+}
+
+class PLine extends Prim {
+  final Offset a, b;
+  const PLine(super.layer, this.a, this.b);
+}
+
+class PArc extends Prim {
+  final Offset c;
+  final double r, start, sweep; // radians, y-down
+  const PArc(super.layer, this.c, this.r, this.start, this.sweep);
+}
+
+class PText extends Prim {
+  final Offset p; // centre of the text
+  final String text;
+  final double angle; // radians, already kept upright
+  final TextSize size;
+  final bool bold;
+  const PText(super.layer, this.p, this.text, this.angle, this.size,
+      {this.bold = false});
+}
+
+class Drawing {
+  final List<Prim> prims;
+  final Rect bounds;
+  Drawing(this.prims, this.bounds);
+}
+
+double upright(double a) {
+  while (a > math.pi / 2) {
+    a -= math.pi;
+  }
+  while (a <= -math.pi / 2) {
+    a += math.pi;
+  }
+  return a;
+}
+
+Drawing buildDrawing(Project proj, {bool overallDims = true}) {
+  final fills = <Prim>[], walls = <Prim>[], masks = <Prim>[], lines = <Prim>[];
+  final dims = <Prim>[], texts = <Prim>[];
+  Rect? box;
+  void grow(Offset p) {
+    final r = Rect.fromLTWH(p.dx, p.dy, 0, 0);
+    box = box == null ? r : box!.expandToInclude(r);
+  }
+
+  for (final room in proj.rooms) {
+    final g = RoomGeom.of(room, proj);
+    if (!g.closed) {
+      for (var i = 0; i + 1 < g.path.length; i++) {
+        lines.add(PLine(Layer.sketch, g.path[i], g.path[i + 1]));
+        grow(g.path[i]);
+        grow(g.path[i + 1]);
+      }
+      continue;
+    }
+    final n = g.inner.length;
+    fills.add(PPoly(Layer.roomFill, [g.inner]));
+    walls.add(PPoly(Layer.wallFill, [g.outer, g.inner]));
+    for (final p in g.outer) {
+      grow(p);
+    }
+
+    // openings grouped per wall
+    final byWall = <int, List<Opening>>{};
+    for (final o in room.openings) {
+      if (o.wall < 0 || o.wall >= n) continue;
+      byWall.putIfAbsent(o.wall, () => []).add(o);
+    }
+
+    for (var i = 0; i < n; i++) {
+      final a = g.inner[i], b = g.inner[(i + 1) % n];
+      final u = g.dir(i);
+      final nIn = g.nIn(i);
+      final nOut = -nIn;
+      final t = g.thick[i];
+      final len = g.edgeLen(i);
+      final oa = g.outer[i], ob = g.outer[(i + 1) % n];
+      final ops = (byWall[i] ?? [])..sort((x, y) => x.offset.compareTo(y.offset));
+
+      // wall outlines split by openings (DXF)
+      double sOf(Offset p) => (p - a).dx * u.dx + (p - a).dy * u.dy;
+      void split(Offset base, double s0, double s1) {
+        var cur = s0;
+        for (final o in ops) {
+          final o0 = o.offset.clamp(s0, s1).toDouble();
+          final o1 = (o.offset + o.width).clamp(s0, s1).toDouble();
+          if (o0 > cur) walls.add(PLine(Layer.walls, base + u * cur, base + u * o0));
+          cur = math.max(cur, o1);
+        }
+        if (s1 > cur) walls.add(PLine(Layer.walls, base + u * cur, base + u * s1));
+      }
+
+      split(a, 0, len);
+      split(a + nOut * t, sOf(oa), sOf(ob));
+
+      for (final o in ops) {
+        final s0 = o.offset.clamp(0, len).toDouble();
+        final s1 = (o.offset + o.width).clamp(0, len).toDouble();
+        if (s1 - s0 < 1) continue;
+        final p0 = a + u * s0, p1 = a + u * s1;
+        final q0 = p0 + nOut * t, q1 = p1 + nOut * t;
+        masks.add(PPoly(Layer.mask, [
+          [p0 - nOut * 0.8, p1 - nOut * 0.8, q1 + nOut * 0.8, q0 + nOut * 0.8]
+        ]));
+        walls.add(PLine(Layer.walls, p0, q0));
+        walls.add(PLine(Layer.walls, p1, q1));
+        final w = s1 - s0;
+        switch (o.type) {
+          case OpeningType.window:
+            lines.add(PLine(Layer.windows, p0, p1));
+            lines.add(PLine(Layer.windows, q0, q1));
+            lines.add(PLine(Layer.windows, (p0 + q0) / 2, (p1 + q1) / 2));
+            lines.add(PLine(Layer.windows, p0, q0));
+            lines.add(PLine(Layer.windows, p1, q1));
+            break;
+          case OpeningType.door:
+            final hingeInner = o.hingeAtStart ? p0 : p1;
+            final h = o.swingIn ? hingeInner : hingeInner + nOut * t;
+            final nSwing = o.swingIn ? nIn : nOut;
+            final closedDir = o.hingeAtStart ? u : -u;
+            lines.add(PLine(Layer.doors, h, h + nSwing * w));
+            final st = math.atan2(nSwing.dy, nSwing.dx);
+            final en = math.atan2(closedDir.dy, closedDir.dx);
+            var sw = en - st;
+            while (sw > math.pi) {
+              sw -= 2 * math.pi;
+            }
+            while (sw < -math.pi) {
+              sw += 2 * math.pi;
+            }
+            lines.add(PArc(Layer.doors, h, w, st, sw));
+            break;
+          case OpeningType.opening:
+            break;
+        }
+      }
+
+      // wall length label (measured value), inside the room
+      final mid = (a + b) / 2 + nIn * 20;
+      final ang = upright(math.atan2(u.dy, u.dx));
+      final measured = room.walls[i].length;
+      texts.add(PText(Layer.dims, mid, proj.fmtLen(measured), ang, TextSize.small));
+    }
+
+    final c = g.centroid;
+    texts.add(PText(Layer.text, c - const Offset(0, 14), room.name, 0,
+        TextSize.large,
+        bold: true));
+    texts.add(PText(Layer.text, c + const Offset(0, 16),
+        '${g.area.toStringAsFixed(2)} m²', 0, TextSize.medium));
+  }
+
+  final b = box ?? const Rect.fromLTWH(0, 0, 500, 400);
+
+  if (overallDims && box != null) {
+    const off = 70.0, tick = 12.0;
+    // top
+    final y = b.top - off;
+    dims.add(PLine(Layer.dims, Offset(b.left, y), Offset(b.right, y)));
+    for (final xx in [b.left, b.right]) {
+      dims.add(PLine(Layer.dims, Offset(xx, b.top - 10), Offset(xx, y - 15)));
+      dims.add(PLine(Layer.dims, Offset(xx - tick, y + tick), Offset(xx + tick, y - tick)));
+    }
+    dims.add(PText(Layer.dims, Offset(b.center.dx, y - 18),
+        proj.fmtLen(b.width), 0, TextSize.medium));
+    // left
+    final x = b.left - off;
+    dims.add(PLine(Layer.dims, Offset(x, b.top), Offset(x, b.bottom)));
+    for (final yy in [b.top, b.bottom]) {
+      dims.add(PLine(Layer.dims, Offset(b.left - 10, yy), Offset(x - 15, yy)));
+      dims.add(PLine(Layer.dims, Offset(x - tick, yy + tick), Offset(x + tick, yy - tick)));
+    }
+    dims.add(PText(Layer.dims, Offset(x - 18, b.center.dy),
+        proj.fmtLen(b.height), -math.pi / 2, TextSize.medium));
+  }
+
+  final full = overallDims ? b.inflate(110) : b.inflate(30);
+  return Drawing([...fills, ...walls, ...masks, ...lines, ...dims, ...texts], full);
+}
