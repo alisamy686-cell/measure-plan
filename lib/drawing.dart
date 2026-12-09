@@ -16,6 +16,7 @@ enum Layer {
   windows,
   dims,
   text,
+  annot, // freehand strokes and notes drawn by the user
 }
 
 enum TextSize { small, medium, large }
@@ -49,6 +50,21 @@ class PText extends Prim {
   final bool bold;
   const PText(super.layer, this.p, this.text, this.angle, this.size,
       {this.bold = false});
+}
+
+class PStroke extends Prim {
+  final List<Offset> pts;
+  final int color;
+  final double width; // cm
+  const PStroke(this.pts, this.color, this.width) : super(Layer.annot);
+}
+
+class PNote extends Prim {
+  final Offset p; // top-left
+  final String text;
+  final int color;
+  final double size; // cm
+  const PNote(this.p, this.text, this.color, this.size) : super(Layer.annot);
 }
 
 class Drawing {
@@ -207,6 +223,30 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
         proj.fmtLen(b.height), -math.pi / 2, TextSize.medium));
   }
 
-  final full = overallDims ? b.inflate(110) : b.inflate(30);
-  return Drawing([...fills, ...walls, ...masks, ...lines, ...dims, ...texts], full);
+  final annots = <Prim>[];
+  Rect? abox;
+  void agrow(Offset p) {
+    final r = Rect.fromLTWH(p.dx, p.dy, 0, 0);
+    abox = abox == null ? r : abox!.expandToInclude(r);
+  }
+
+  for (final s in proj.strokes) {
+    if (s.pts.isEmpty) continue;
+    annots.add(PStroke(s.pts, s.color, s.width));
+    for (final q in s.pts) {
+      agrow(q);
+    }
+  }
+  for (final n in proj.notes) {
+    if (n.text.trim().isEmpty) continue;
+    annots.add(PNote(n.p, n.text, n.color, n.size));
+    final lines = n.text.split('\n');
+    final w = lines.fold<int>(0, (a, l) => math.max(a, l.length)) * n.size * 0.55;
+    agrow(n.p);
+    agrow(n.p + Offset(w, lines.length * n.size * 1.3));
+  }
+
+  var full = overallDims ? b.inflate(110) : b.inflate(30);
+  if (abox != null) full = full.expandToInclude(abox!.inflate(20));
+  return Drawing([...fills, ...walls, ...masks, ...lines, ...dims, ...texts, ...annots], full);
 }

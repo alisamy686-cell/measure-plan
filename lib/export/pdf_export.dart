@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset;
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:vector_math/vector_math_64.dart' show Matrix4;
@@ -12,6 +13,11 @@ import '../models.dart';
 const _ptPerCm = 28.3464567; // 1 cm of paper in PDF points
 const _scales = [20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000];
 
+pw.TextDirection _dir(String s) => isRtl(s) ? pw.TextDirection.rtl : pw.TextDirection.ltr;
+
+pw.Text _t(String s, pw.TextStyle style, {pw.TextAlign? align, int? maxLines}) =>
+    pw.Text(s, style: style, textDirection: _dir(s), textAlign: align, maxLines: maxLines);
+
 String fmtDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
@@ -21,6 +27,9 @@ Future<Uint8List> buildPdf(Project p) async {
   final fmt = (p.paper == 'A4' ? PdfPageFormat.a4 : PdfPageFormat.a3).landscape;
   final font = PdfFont.helvetica(doc.document);
   final bold = PdfFont.helveticaBold(doc.document);
+  final arabic = pw.Font.ttf(await rootBundle.load('assets/fonts/Amiri-Regular.ttf'));
+  final arabicBold = pw.Font.ttf(await rootBundle.load('assets/fonts/Amiri-Bold.ttf'));
+  final theme = pw.ThemeData.withFont(base: arabic, bold: arabicBold);
   final drawing = buildDrawing(p);
   final b = drawing.bounds;
 
@@ -80,7 +89,26 @@ Future<Uint8List> buildPdf(Project p) async {
         _stroke(c, prim.layer);
         _arc(c, prim, map);
         c.strokePath();
-      } else if (prim is PText) {
+      } else if (prim is PStroke) {
+        c
+          ..setStrokeColor(PdfColor.fromInt(prim.color))
+          ..setLineWidth(math.max(prim.width * k, 0.5))
+          ..setLineCap(PdfLineCap.round)
+          ..setLineJoin(PdfLineJoin.round);
+        final s0 = map(prim.pts.first);
+        c.moveTo(s0.x, s0.y);
+        if (prim.pts.length == 1) {
+          c.lineTo(s0.x + 0.01, s0.y);
+        }
+        for (final q in prim.pts.skip(1)) {
+          final m = map(q);
+          c.lineTo(m.x, m.y);
+        }
+        c
+          ..strokePath()
+          ..setLineCap(PdfLineCap.butt)
+          ..setLineJoin(PdfLineJoin.miter);
+      } else if (prim is PText && prim.layer != Layer.text) {
         final f = prim.bold ? bold : font;
         final size = textMul *
             switch (prim.size) {
@@ -107,11 +135,55 @@ Future<Uint8List> buildPdf(Project p) async {
 
   final title = _titleBlock(p, scale);
 
+  // Room names / areas and user notes are laid out as widgets so Arabic text is shaped.
+  final overlays = <pw.Widget>[];
+  for (final prim in drawing.prims) {
+    if (prim is PText && prim.layer == Layer.text) {
+      final fs = textMul *
+          switch (prim.size) {
+            TextSize.small => 5.5,
+            TextSize.medium => 7.0,
+            TextSize.large => 8.5,
+          };
+      final q = map(prim.p);
+      overlays.add(pw.Positioned(
+        left: q.x - 100,
+        top: areaH - q.y - fs * 0.8,
+        child: pw.SizedBox(
+          width: 200,
+          child: _t(prim.text,
+              pw.TextStyle(fontSize: fs, fontWeight: prim.bold ? pw.FontWeight.bold : null),
+              align: pw.TextAlign.center, maxLines: 1),
+        ),
+      ));
+    } else if (prim is PNote) {
+      final fs = math.max(prim.size * k, 5.0);
+      final q = map(prim.p);
+      overlays.add(pw.Positioned(
+        left: q.x,
+        top: areaH - q.y,
+        child: _t(prim.text,
+            pw.TextStyle(
+                fontSize: fs,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColor.fromInt(prim.color))),
+      ));
+    }
+  }
+
   doc.addPage(pw.Page(
     pageFormat: fmt,
+    theme: theme,
     margin: const pw.EdgeInsets.all(margin),
     build: (ctx) => pw.Column(children: [
-      pw.CustomPaint(size: PdfPoint(areaW, areaH), painter: painter),
+      pw.SizedBox(
+        width: areaW,
+        height: areaH,
+        child: pw.Stack(children: [
+          pw.CustomPaint(size: PdfPoint(areaW, areaH), painter: painter),
+          ...overlays,
+        ]),
+      ),
       pw.SizedBox(height: 6),
       pw.SizedBox(height: titleH, child: title),
     ]),
@@ -152,18 +224,27 @@ Future<Uint8List> buildPdf(Project p) async {
     }
   }
 
-  pw.Widget table(List<String> head, List<List<String>> data) => pw.TableHelper.fromTextArray(
-        headers: head,
-        data: data,
-        headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9),
-        cellStyle: const pw.TextStyle(fontSize: 9),
-        headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300),
-        cellAlignment: pw.Alignment.centerLeft,
-        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-      );
+  pw.Widget table(List<String> head, List<List<String>> data) {
+    pw.Widget cell(String s, {bool header = false}) => pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+          child: _t(s,
+              pw.TextStyle(fontSize: 9, fontWeight: header ? pw.FontWeight.bold : null)),
+        );
+    return pw.Table(
+      border: pw.TableBorder.all(color: PdfColors.grey600, width: 0.5),
+      children: [
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(color: PdfColors.grey300),
+          children: [for (final h in head) cell(h, header: true)],
+        ),
+        for (final r in data) pw.TableRow(children: [for (final v in r) cell(v)]),
+      ],
+    );
+  }
 
   doc.addPage(pw.MultiPage(
     pageFormat: fmt,
+    theme: theme,
     margin: const pw.EdgeInsets.all(margin + 8),
     header: (ctx) => pw.Container(
       padding: const pw.EdgeInsets.only(bottom: 6),
@@ -171,7 +252,7 @@ Future<Uint8List> buildPdf(Project p) async {
       decoration: const pw.BoxDecoration(
           border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey600, width: 0.6))),
       child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-        pw.Text(p.name, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12)),
+        _t(p.name, pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12)),
         pw.Text('Schedules · ${fmtDate(p.date)}', style: const pw.TextStyle(fontSize: 9)),
       ]),
     ),
@@ -319,9 +400,9 @@ pw.Widget _titleBlock(Project p, int scale) {
               pw.Text(label.toUpperCase(),
                   style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)),
               pw.SizedBox(height: 2),
-              pw.Text(value.isEmpty ? '-' : value,
-                  maxLines: 2,
-                  style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+              _t(value.isEmpty ? '-' : value,
+                  pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                  maxLines: 2),
             ],
           ),
         ),

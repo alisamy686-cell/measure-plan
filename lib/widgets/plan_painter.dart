@@ -14,6 +14,7 @@ class PlanPainter extends CustomPainter {
   final bool showWallNumbers;
   final RoomGeom? numbered;
   final int? highlightWall;
+  final Stroke? liveStroke; // stroke being drawn right now
 
   PlanPainter({
     required this.drawing,
@@ -23,6 +24,7 @@ class PlanPainter extends CustomPainter {
     this.showWallNumbers = false,
     this.numbered,
     this.highlightWall,
+    this.liveStroke,
   });
 
   static double textCm(TextSize s) => switch (s) {
@@ -79,10 +81,18 @@ class PlanPainter extends CustomPainter {
         case PArc(:final c, :final r, :final start, :final sweep):
           canvas.drawArc(Rect.fromCircle(center: c, radius: r), start, sweep,
               false, door);
+        case PStroke(:final pts, :final color, :final width):
+          _stroke(canvas, pts, color, width);
+        case PNote n:
+          paintNote(canvas, n, scale);
         case PText(:final p, :final text, :final angle, :final size, :final bold, :final layer):
           _text(canvas, p, text, angle, textCm(size), bold,
               layer == Layer.dims ? const Color(0xFF455A64) : Colors.black);
       }
+    }
+
+    if (liveStroke != null) {
+      _stroke(canvas, liveStroke!.pts, liveStroke!.color, liveStroke!.width);
     }
 
     if (openPath != null && openPath!.length > 1) {
@@ -131,6 +141,44 @@ class PlanPainter extends CustomPainter {
       }
     }
     canvas.restore();
+  }
+
+  void _stroke(Canvas canvas, List<Offset> pts, int color, double width) {
+    final paint = Paint()
+      ..color = Color(color)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    if (pts.length == 1) {
+      canvas.drawCircle(pts.first, width / 2, paint..style = PaintingStyle.fill);
+      return;
+    }
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  void paintNote(Canvas canvas, PNote n, double scale) {
+    final rtl = isRtl(n.text);
+    final tp = TextPainter(
+      text: TextSpan(
+          text: n.text,
+          style: TextStyle(fontSize: n.size, color: Color(n.color), fontWeight: FontWeight.w600)),
+      textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, n.p);
+  }
+
+  /// Size of a note on screen, in model cm (for hit testing).
+  static Size noteSize(Note n) {
+    final tp = TextPainter(
+      text: TextSpan(text: n.text, style: TextStyle(fontSize: n.size, fontWeight: FontWeight.w600)),
+      textDirection: isRtl(n.text) ? TextDirection.rtl : TextDirection.ltr,
+    )..layout();
+    return tp.size;
   }
 
   void _text(Canvas canvas, Offset p, String s, double angle, double h,

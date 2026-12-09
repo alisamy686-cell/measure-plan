@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -13,6 +14,10 @@ import '../widgets/plan_painter.dart';
 import 'pdf_preview_screen.dart';
 import 'project_info_screen.dart';
 import 'room_editor_screen.dart';
+
+enum Tool { move, pen, text, eraser }
+
+const _palette = [0xFF212121, 0xFFE53935, 0xFF1E88E5, 0xFF43A047, 0xFFFB8C00];
 
 class PlanScreen extends StatefulWidget {
   final Project project;
@@ -36,6 +41,17 @@ class _PlanScreenState extends State<PlanScreen> {
   Offset _t0 = Offset.zero, _f0 = Offset.zero;
   Room? _drag;
   Offset _drag0 = Offset.zero;
+  Note? _dragNote;
+
+  // drawing tools
+  Tool _tool = Tool.move;
+  int _color = 0xFFE53935;
+  double _penW = 4; // cm
+  bool _stylusOnly = false;
+  Stroke? _live;
+  int? _drawPointer;
+  final Set<int> _pointers = {};
+  final List<String> _history = []; // annotation ids, for undo
 
   Offset _toWorld(Offset s) => (s - _t) / _s;
 
@@ -59,7 +75,16 @@ class _PlanScreenState extends State<PlanScreen> {
     _t0 = _t;
     _f0 = d.localFocalPoint;
     _drag = null;
-    if (d.pointerCount == 1 && _sel != null) {
+    _dragNote = null;
+    if (d.pointerCount == 1 && _tool == Tool.move) {
+      final n = _noteAt(_toWorld(d.localFocalPoint));
+      if (n != null) {
+        _dragNote = n;
+        _drag0 = n.p;
+        return;
+      }
+    }
+    if (d.pointerCount == 1 && _sel != null && _tool == Tool.move) {
       final g = RoomGeom.of(_sel!, p);
       if (g.contains(_toWorld(d.localFocalPoint))) {
         _drag = _sel;
@@ -69,8 +94,12 @@ class _PlanScreenState extends State<PlanScreen> {
   }
 
   void _onUpdate(ScaleUpdateDetails d) {
+    if (_drawPointer != null) return;
+    if (d.pointerCount == 1 && _tool == Tool.eraser) return;
     setState(() {
-      if (_drag != null) {
+      if (_dragNote != null) {
+        _dragNote!.p = _drag0 + (d.localFocalPoint - _f0) / _s;
+      } else if (_drag != null) {
         final delta = (d.localFocalPoint - _f0) / _s;
         _drag!
           ..x = _drag0.dx + delta.dx
@@ -85,6 +114,11 @@ class _PlanScreenState extends State<PlanScreen> {
   }
 
   void _onEnd(ScaleEndDetails d) {
+    if (_dragNote != null) {
+      _dragNote = null;
+      _save();
+      return;
+    }
     if (_drag != null) {
       if (_snap) _snapRoom(_drag!);
       _drag = null;
@@ -95,6 +129,16 @@ class _PlanScreenState extends State<PlanScreen> {
 
   void _onTap(TapUpDetails d) {
     final w = _toWorld(d.localPosition);
+    if (_tool == Tool.text) {
+      _editNote(_noteAt(w), w);
+      return;
+    }
+    if (_tool != Tool.move) return;
+    final n = _noteAt(w);
+    if (n != null) {
+      _editNote(n, w);
+      return;
+    }
     Room? hit;
     for (final r in p.rooms.reversed) {
       if (RoomGeom.of(r, p).contains(w)) {
@@ -103,6 +147,267 @@ class _PlanScreenState extends State<PlanScreen> {
       }
     }
     setState(() => _sel = hit);
+  }
+
+  // ------------------------------------------------------------ annotations
+  Note? _noteAt(Offset w) {
+    final tol = 10 / _s;
+    for (final n in p.notes.reversed) {
+      final sz = PlanPainter.noteSize(n);
+      if ((n.p & sz).inflate(tol).contains(w)) return n;
+    }
+    return null;
+  }
+
+  static double _segDist(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final l2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (l2 == 0) return (p - a).distance;
+    final t = (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / l2).clamp(0.0, 1.0);
+    return (p - (a + ab * t)).distance;
+  }
+
+  void _eraseAt(Offset w) {
+    final tol = 14 / _s;
+    final before = p.strokes.length + p.notes.length;
+    p.strokes.removeWhere((s) {
+      if (s.pts.length == 1) return (s.pts.first - w).distance < tol + s.width;
+      for (var i = 0; i + 1 < s.pts.length; i++) {
+        if (_segDist(w, s.pts[i], s.pts[i + 1]) < tol + s.width / 2) return true;
+      }
+      return false;
+    });
+    final n = _noteAt(w);
+    if (n != null) p.notes.remove(n);
+    if (p.strokes.length + p.notes.length != before) {
+      setState(() {});
+      _save();
+    }
+  }
+
+  bool _penAllowed(PointerDeviceKind k) =>
+      !_stylusOnly || k == PointerDeviceKind.stylus || k == PointerDeviceKind.invertedStylus;
+
+  void _pDown(PointerDownEvent e) {
+    _pointers.add(e.pointer);
+    final w = _toWorld(e.localPosition);
+    if (_pointers.length > 1) {
+      if (_live != null) setState(() => _live = null);
+      _drawPointer = null;
+      return;
+    }
+    if (_tool == Tool.pen && _penAllowed(e.kind)) {
+      _drawPointer = e.pointer;
+      setState(() => _live = Stroke(pts: [w], color: _color, width: _penW));
+    } else if (_tool == Tool.eraser ||
+        (_tool == Tool.pen && e.kind == PointerDeviceKind.invertedStylus)) {
+      _drawPointer = e.pointer;
+      _eraseAt(w);
+    }
+  }
+
+  void _pMove(PointerMoveEvent e) {
+    if (e.pointer != _drawPointer) return;
+    final w = _toWorld(e.localPosition);
+    if (_live != null) {
+      if ((w - _live!.pts.last).distance * _s >= 2) {
+        setState(() => _live!.pts.add(w));
+      }
+    } else {
+      _eraseAt(w);
+    }
+  }
+
+  void _pUp(PointerEvent e) {
+    _pointers.remove(e.pointer);
+    if (e.pointer != _drawPointer) return;
+    _drawPointer = null;
+    final s = _live;
+    if (s != null) {
+      setState(() {
+        _live = null;
+        p.strokes.add(s);
+        _history.add(s.id);
+      });
+      _save();
+    }
+  }
+
+  void _undo() {
+    if (_history.isEmpty) return;
+    final id = _history.removeLast();
+    setState(() {
+      p.strokes.removeWhere((s) => s.id == id);
+      p.notes.removeWhere((n) => n.id == id);
+    });
+    _save();
+  }
+
+  Future<void> _clearDrawings() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Clear all drawings and notes?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Clear')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      setState(() {
+        p.strokes.clear();
+        p.notes.clear();
+        _history.clear();
+      });
+      _save();
+    }
+  }
+
+  Future<void> _editNote(Note? existing, Offset at) async {
+    final c = TextEditingController(text: existing?.text ?? '');
+    var color = existing?.color ?? _color;
+    var size = existing?.size ?? 25.0;
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text(existing == null ? 'Add note' : 'Edit note'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: c,
+              autofocus: true,
+              maxLines: 4,
+              minLines: 1,
+              decoration: const InputDecoration(hintText: 'Write here…'),
+            ),
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              for (final col in _palette)
+                _ColorDot(color: col, selected: col == color, onTap: () => set(() => color = col)),
+            ]),
+            const SizedBox(height: 12),
+            SegmentedButton<double>(
+              segments: const [
+                ButtonSegment(value: 15, label: Text('Small')),
+                ButtonSegment(value: 25, label: Text('Medium')),
+                ButtonSegment(value: 40, label: Text('Large')),
+              ],
+              selected: {size},
+              onSelectionChanged: (s) => set(() => size = s.first),
+            ),
+          ]),
+          actions: [
+            if (existing != null)
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'delete'),
+                  child: const Text('Delete', style: TextStyle(color: Colors.red))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'ok'), child: const Text('OK')),
+          ],
+        ),
+      ),
+    );
+    if (res == 'delete' && existing != null) {
+      setState(() => p.notes.remove(existing));
+    } else if (res == 'ok' && c.text.trim().isNotEmpty) {
+      setState(() {
+        if (existing != null) {
+          existing
+            ..text = c.text.trimRight()
+            ..color = color
+            ..size = size;
+        } else {
+          final n = Note(p: at, text: c.text.trimRight(), color: color, size: size);
+          p.notes.add(n);
+          _history.add(n.id);
+        }
+      });
+    } else {
+      return;
+    }
+    _save();
+  }
+
+  void _setTool(Tool t) => setState(() {
+        _tool = t;
+        _sel = null;
+        _live = null;
+        _drawPointer = null;
+      });
+
+  Widget _toolBtn(Tool t, IconData icon, String tip) {
+    final on = _tool == t;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: on ? Theme.of(context).colorScheme.primary : Colors.white,
+        elevation: 2,
+        shape: const CircleBorder(),
+        child: IconButton(
+          tooltip: tip,
+          icon: Icon(icon, color: on ? Colors.white : Colors.black87),
+          onPressed: () => _setTool(t),
+        ),
+      ),
+    );
+  }
+
+  Widget _toolOptions() {
+    if (_tool == Tool.move) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (_tool == Tool.pen || _tool == Tool.text)
+              for (final col in _palette)
+                _ColorDot(color: col, selected: col == _color, onTap: () => setState(() => _color = col)),
+            if (_tool == Tool.pen) ...[
+              const SizedBox(width: 4),
+              for (final w in const [2.0, 4.0, 8.0])
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Line width',
+                  onPressed: () => setState(() => _penW = w),
+                  icon: Container(
+                    width: 22,
+                    height: w + 1,
+                    decoration: BoxDecoration(
+                      color: _penW == w ? Color(_color) : Colors.grey,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: _stylusOnly ? 'Pen only (finger pans)' : 'Finger and pen draw',
+                isSelected: _stylusOnly,
+                onPressed: () => setState(() => _stylusOnly = !_stylusOnly),
+                icon: Icon(_stylusOnly ? Icons.edit_note : Icons.touch_app,
+                    color: _stylusOnly ? Theme.of(context).colorScheme.primary : null),
+              ),
+            ],
+            if (_tool == Tool.text)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: Text('Tap on the plan to write'),
+              ),
+            if (_tool == Tool.eraser)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: Text('Touch a drawing or note to erase it'),
+              ),
+            IconButton(
+              tooltip: 'Undo',
+              onPressed: _history.isEmpty ? null : _undo,
+              icon: const Icon(Icons.undo),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   /// Snap axis-aligned edges of [room] to other rooms: wall-to-wall (gap =
@@ -269,7 +574,7 @@ class _PlanScreenState extends State<PlanScreen> {
           IconButton(
             tooltip: 'Export PDF',
             icon: const Icon(Icons.picture_as_pdf_outlined),
-            onPressed: p.rooms.isEmpty
+            onPressed: p.rooms.isEmpty && p.strokes.isEmpty && p.notes.isEmpty
                 ? null
                 : () => Navigator.push(context,
                     MaterialPageRoute(builder: (_) => PdfPreviewScreen(project: p))),
@@ -284,6 +589,7 @@ class _PlanScreenState extends State<PlanScreen> {
                 setState(() {});
               }
               if (v == 'snap') setState(() => _snap = !_snap);
+              if (v == 'clear') _clearDrawings();
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'info', child: Text('Project info & settings')),
@@ -292,11 +598,15 @@ class _PlanScreenState extends State<PlanScreen> {
                   enabled: p.rooms.isNotEmpty,
                   child: const Text('Export DXF (AutoCAD)')),
               CheckedPopupMenuItem(value: 'snap', checked: _snap, child: const Text('Snap rooms')),
+              PopupMenuItem(
+                  value: 'clear',
+                  enabled: p.strokes.isNotEmpty || p.notes.isNotEmpty,
+                  child: const Text('Clear drawings & notes')),
             ],
           ),
         ],
       ),
-      floatingActionButton: _sel == null
+      floatingActionButton: _sel == null && _tool == Tool.move
           ? FloatingActionButton.extended(
               onPressed: _addRoom,
               icon: const Icon(Icons.add),
@@ -312,15 +622,22 @@ class _PlanScreenState extends State<PlanScreen> {
             }
             return Stack(children: [
               Positioned.fill(
-                child: GestureDetector(
-                  onScaleStart: _onStart,
-                  onScaleUpdate: _onUpdate,
-                  onScaleEnd: _onEnd,
-                  onTapUp: _onTap,
-                  child: ClipRect(
-                    child: CustomPaint(
-                      painter: PlanPainter(drawing: drawing, view: view, selected: sel),
-                      child: const SizedBox.expand(),
+                child: Listener(
+                  onPointerDown: _pDown,
+                  onPointerMove: _pMove,
+                  onPointerUp: _pUp,
+                  onPointerCancel: _pUp,
+                  child: GestureDetector(
+                    onScaleStart: _onStart,
+                    onScaleUpdate: _onUpdate,
+                    onScaleEnd: _onEnd,
+                    onTapUp: _onTap,
+                    child: ClipRect(
+                      child: CustomPaint(
+                        painter: PlanPainter(
+                            drawing: drawing, view: view, selected: sel, liveStroke: _live),
+                        child: const SizedBox.expand(),
+                      ),
                     ),
                   ),
                 ),
@@ -338,18 +655,34 @@ class _PlanScreenState extends State<PlanScreen> {
                   _NorthBadge(angle: p.northAngle),
                 ]),
               ),
-              if (_sel != null)
-                Positioned(
-                  left: 12,
-                  top: 12,
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Text('Drag the selected room to move it',
-                          style: Theme.of(context).textTheme.bodySmall),
-                    ),
-                  ),
+              Positioned(
+                left: 12,
+                top: 12,
+                child: Column(children: [
+                  _toolBtn(Tool.move, Icons.pan_tool_alt_outlined, 'Move / select'),
+                  _toolBtn(Tool.pen, Icons.edit, 'Draw'),
+                  _toolBtn(Tool.text, Icons.text_fields, 'Write text'),
+                  _toolBtn(Tool.eraser, Icons.auto_fix_normal, 'Eraser'),
+                ]),
+              ),
+              Positioned(
+                left: 72,
+                right: 72,
+                top: 12,
+                child: Center(
+                  child: _tool != Tool.move
+                      ? _toolOptions()
+                      : _sel != null
+                          ? Card(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                child: Text('Drag the selected room to move it',
+                                    style: Theme.of(context).textTheme.bodySmall),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                 ),
+              ),
             ]);
           }),
         ),
@@ -404,6 +737,29 @@ class _PlanScreenState extends State<PlanScreen> {
         elevation: 2,
         shape: const CircleBorder(),
         child: IconButton(tooltip: tip, icon: Icon(i), onPressed: f),
+      );
+}
+
+class _ColorDot extends StatelessWidget {
+  final int color;
+  final bool selected;
+  final VoidCallback onTap;
+  const _ColorDot({required this.color, required this.selected, required this.onTap});
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          margin: const EdgeInsets.all(5),
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: Color(color),
+            shape: BoxShape.circle,
+            border: Border.all(
+                color: selected ? Colors.amber : Colors.white, width: selected ? 3 : 2),
+            boxShadow: const [BoxShadow(blurRadius: 2, color: Colors.black26)],
+          ),
+        ),
       );
 }
 

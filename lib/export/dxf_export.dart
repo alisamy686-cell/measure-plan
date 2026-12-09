@@ -4,6 +4,29 @@ import 'dart:ui' show Offset;
 import '../drawing.dart';
 import '../models.dart';
 
+/// Text for R12: non-ASCII characters as \U+XXXX (AutoCAD reads these).
+String _dxfText(String s) {
+  final b = StringBuffer();
+  for (final r in s.runes) {
+    if (r == 0xB2) {
+      b.write('2');
+    } else if (r < 128) {
+      b.writeCharCode(r);
+    } else {
+      b.write('\\U+${r.toRadixString(16).toUpperCase().padLeft(4, '0')}');
+    }
+  }
+  return b.toString();
+}
+
+int _aci(int argb) => switch (argb & 0xFFFFFF) {
+      0xE53935 => 1, // red
+      0xFB8C00 => 30, // orange
+      0x43A047 => 3, // green
+      0x1E88E5 || 0x1565C0 => 5, // blue
+      _ => 7,
+    };
+
 /// Minimal AutoCAD R12 (AC1009) DXF. Units: centimetres, Y up.
 String buildDxf(Project p) {
   final d = buildDrawing(p);
@@ -20,6 +43,7 @@ String buildDxf(Project p) {
     Layer.windows: ('A-GLAZ', 5),
     Layer.dims: ('A-ANNO-DIMS', 8),
     Layer.text: ('A-AREA-IDEN', 2),
+    Layer.annot: ('A-ANNO-MARKUP', 1),
   };
 
   // header
@@ -84,6 +108,32 @@ String buildDxf(Project p) {
       g(40, n(prim.r));
       g(50, n(deg(s)));
       g(51, n(deg(e)));
+    } else if (prim is PStroke) {
+      for (var i = 0; i + 1 < prim.pts.length; i++) {
+        final a = f(prim.pts[i]), b = f(prim.pts[i + 1]);
+        g(0, 'LINE');
+        g(8, layer);
+        g(62, _aci(prim.color));
+        g(10, n(a.dx));
+        g(20, n(a.dy));
+        g(30, 0);
+        g(11, n(b.dx));
+        g(21, n(b.dy));
+        g(31, 0);
+      }
+    } else if (prim is PNote) {
+      final lines = prim.text.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        final base = f(prim.p + Offset(0, prim.size * (1.3 * i + 1)));
+        g(0, 'TEXT');
+        g(8, layer);
+        g(62, _aci(prim.color));
+        g(10, n(base.dx));
+        g(20, n(base.dy));
+        g(30, 0);
+        g(40, n(prim.size * 0.8));
+        g(1, _dxfText(lines[i]));
+      }
     } else if (prim is PText) {
       final h = switch (prim.size) {
         TextSize.small => 12.0,
@@ -91,7 +141,7 @@ String buildDxf(Project p) {
         TextSize.large => 20.0,
       };
       final c = f(prim.p);
-      final txt = prim.text.replaceAll('²', '2');
+      final txt = _dxfText(prim.text);
       g(0, 'TEXT');
       g(8, layer);
       g(10, n(c.dx));

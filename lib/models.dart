@@ -142,6 +142,62 @@ class Room {
     ..openings = openings.map((o) => o.copy()).toList();
 }
 
+/// Freehand stroke drawn on the plan (model cm).
+class Stroke {
+  String id;
+  List<Offset> pts;
+  int color;
+  double width; // cm in model space
+
+  Stroke({String? id, List<Offset>? pts, this.color = 0xFFE53935, this.width = 4})
+      : id = id ?? newId(),
+        pts = pts ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'pts': [for (final p in pts) ...[_r(p.dx), _r(p.dy)]],
+        'color': color,
+        'width': width,
+      };
+
+  factory Stroke.fromJson(Map<String, dynamic> j) {
+    final raw = ((j['pts'] as List?) ?? []).map((e) => (e as num).toDouble()).toList();
+    return Stroke(
+      id: j['id'] as String?,
+      pts: [for (var i = 0; i + 1 < raw.length; i += 2) Offset(raw[i], raw[i + 1])],
+      color: (j['color'] as num?)?.toInt() ?? 0xFFE53935,
+      width: (j['width'] as num?)?.toDouble() ?? 4,
+    );
+  }
+}
+
+double _r(double v) => (v * 10).roundToDouble() / 10;
+
+/// Text note placed on the plan. [p] is the top-left of the text (model cm).
+class Note {
+  String id;
+  Offset p;
+  String text;
+  int color;
+  double size; // text height in cm
+
+  Note({String? id, this.p = Offset.zero, this.text = '', this.color = 0xFF1565C0, this.size = 25})
+      : id = id ?? newId();
+
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'x': p.dx, 'y': p.dy, 'text': text, 'color': color, 'size': size};
+
+  factory Note.fromJson(Map<String, dynamic> j) => Note(
+        id: j['id'] as String?,
+        p: Offset((j['x'] as num?)?.toDouble() ?? 0, (j['y'] as num?)?.toDouble() ?? 0),
+        text: j['text'] as String? ?? '',
+        color: (j['color'] as num?)?.toInt() ?? 0xFF1565C0,
+        size: (j['size'] as num?)?.toDouble() ?? 25,
+      );
+}
+
+bool isRtl(String s) => RegExp(r'[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]').hasMatch(s);
+
 class Project {
   String id;
   String name;
@@ -154,6 +210,8 @@ class Project {
   String paper; // 'A4' | 'A3'
   String unit; // 'm' | 'cm' (display on drawings)
   List<Room> rooms;
+  List<Stroke> strokes;
+  List<Note> notes;
   DateTime updated;
 
   Project({
@@ -168,10 +226,14 @@ class Project {
     this.paper = 'A3',
     this.unit = 'm',
     List<Room>? rooms,
+    List<Stroke>? strokes,
+    List<Note>? notes,
     DateTime? updated,
   })  : id = id ?? newId(),
         date = date ?? DateTime.now(),
         rooms = rooms ?? [],
+        strokes = strokes ?? [],
+        notes = notes ?? [],
         updated = updated ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
@@ -186,6 +248,8 @@ class Project {
         'paper': paper,
         'unit': unit,
         'rooms': rooms.map((r) => r.toJson()).toList(),
+        'strokes': strokes.map((s) => s.toJson()).toList(),
+        'notes': notes.map((n) => n.toJson()).toList(),
         'updated': updated.toIso8601String(),
       };
 
@@ -202,6 +266,12 @@ class Project {
         unit: j['unit'] as String? ?? 'm',
         rooms: ((j['rooms'] as List?) ?? [])
             .map((e) => Room.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        strokes: ((j['strokes'] as List?) ?? [])
+            .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        notes: ((j['notes'] as List?) ?? [])
+            .map((e) => Note.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
         updated: DateTime.tryParse(j['updated'] as String? ?? ''),
       );

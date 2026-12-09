@@ -5,6 +5,7 @@ import pathlib
 import re
 import shutil
 import sys
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP = ROOT / "android" / "app"
@@ -66,3 +67,18 @@ if "ArMeasureActivity" not in m:
 m = re.sub(r'android:label="[^"]*"', 'android:label="MeasurePlan"', m, count=1)
 man.write_text(m)
 print("patched AndroidManifest.xml")
+
+# 4. Arabic-capable font for PDF notes / room names (Amiri, SIL OFL)
+fonts = ROOT / "assets" / "fonts"
+fonts.mkdir(parents=True, exist_ok=True)
+for name in ("Amiri-Regular.ttf", "Amiri-Bold.ttf"):
+    dst = fonts / name
+    if dst.exists() and dst.stat().st_size > 10000:
+        continue
+    url = f"https://github.com/google/fonts/raw/main/ofl/amiri/{name}"
+    print("downloading", url)
+    with urllib.request.urlopen(url, timeout=60) as r:
+        dst.write_bytes(r.read())
+    if dst.stat().st_size < 10000:
+        sys.exit(f"font download failed: {name}")
+print("fonts ready")
