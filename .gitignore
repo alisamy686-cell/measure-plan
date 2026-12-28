@@ -10,3 +10,4 @@ web/
 *.iml
 .idea/
 .flutter-plugins*
+test_screens/shots/

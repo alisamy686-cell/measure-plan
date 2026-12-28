@@ -1,0 +1,35 @@
+name: Screenshots
+
+on:
+  push:
+    branches: ['feature/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+      - run: python3 tool/patch_android.py --fonts-only
+      - run: flutter pub get
+      - name: Render screens
+        run: flutter test test_screens --update-goldens
+      - name: Publish to the 'screenshots' branch
+        run: |
+          cd test_screens/shots
+          git init -q
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout -q -b screenshots
+          echo "From ${GITHUB_SHA} on ${GITHUB_REF_NAME}" > SOURCE.txt
+          git add -A
+          git commit -qm "screenshots ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" screenshots
