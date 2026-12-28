@@ -23,9 +23,11 @@ jobs:
           python3 tool/patch_android.py --fonts-only
       - run: flutter pub get
       - name: flutter analyze
-        run: flutter analyze --no-fatal-infos | tee analyze.txt
+        shell: bash
+        run: set -o pipefail; flutter analyze --no-fatal-infos | tee analyze.txt
       - name: flutter test
-        run: flutter test --reporter expanded 2>&1 | tee test.txt
+        shell: bash
+        run: set -o pipefail; flutter test --reporter expanded 2>&1 | tee test.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

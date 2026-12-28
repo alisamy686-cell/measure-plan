@@ -14,7 +14,7 @@ double signedArea2(List<Offset> v) {
   return s;
 }
 
-double perimeter(List<Offset> v) {
+double polygonPerimeter(List<Offset> v) {
   double per = 0;
   for (var i = 0; i < v.length; i++) {
     per += (v[(i + 1) % v.length] - v[i]).distance;

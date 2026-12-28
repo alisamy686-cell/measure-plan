@@ -393,7 +393,7 @@ class RoomGeom {
     final inner = poly.map(place).toList();
 
     final signed = signedArea2(inner);
-    final per = perimeter(inner);
+    final per = polygonPerimeter(inner);
     final orient = signed >= 0 ? 1.0 : -1.0;
     final thick = List<double>.generate(
         inner.length, (i) => r.walls[i].thickness ?? proj.wallThickness);
