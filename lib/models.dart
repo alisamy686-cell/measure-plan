@@ -107,6 +107,7 @@ class Room {
   double x, y; // placement on the plan, cm
   double rotation; // degrees
   bool adjustClosure; // distribute the closing error over all walls
+  bool locked; // cannot be moved on the plan
   Map<String, dynamic> extra; // unknown JSON keys, kept as they are
 
   Room({
@@ -119,6 +120,7 @@ class Room {
     this.y = 0,
     this.rotation = 0,
     this.adjustClosure = true,
+    this.locked = false,
     Map<String, dynamic>? extra,
   })  : id = id ?? newId(),
         walls = walls ?? [],
@@ -126,7 +128,7 @@ class Room {
         extra = extra ?? {};
 
   static const _keys = {
-    'id', 'name', 'height', 'walls', 'openings', 'x', 'y', 'rotation', 'adjustClosure',
+    'id', 'name', 'height', 'walls', 'openings', 'x', 'y', 'rotation', 'adjustClosure', 'locked',
   };
 
   Map<String, dynamic> toJson() => {
@@ -146,6 +148,7 @@ class Room {
         'y': y,
         'rotation': rotation,
         'adjustClosure': adjustClosure,
+        if (locked) 'locked': true,
       };
 
   factory Room.fromJson(Map<String, dynamic> j) {
@@ -174,6 +177,7 @@ class Room {
       y: (j['y'] as num?)?.toDouble() ?? 0,
       rotation: (j['rotation'] as num?)?.toDouble() ?? 0,
       adjustClosure: j['adjustClosure'] as bool? ?? true,
+      locked: j['locked'] as bool? ?? false,
       extra: _extra(j, _keys),
     );
   }

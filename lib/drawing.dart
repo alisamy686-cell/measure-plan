@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect;
 
+import 'core/geometry/apartment_geometry.dart';
 import 'models.dart';
 
 /// Renderer-agnostic drawing primitives in model space (cm, y-down).
@@ -84,7 +85,7 @@ double upright(double a) {
 }
 
 Drawing buildDrawing(Project proj, {bool overallDims = true}) {
-  final fills = <Prim>[], walls = <Prim>[], masks = <Prim>[], lines = <Prim>[];
+  final bands = <Prim>[], fills = <Prim>[], walls = <Prim>[], masks = <Prim>[], lines = <Prim>[];
   final dims = <Prim>[], texts = <Prim>[];
   Rect? box;
   void grow(Offset p) {
@@ -92,8 +93,10 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
     box = box == null ? r : box!.expandToInclude(r);
   }
 
-  for (final room in proj.rooms) {
-    final g = RoomGeom.of(room, proj);
+  final apt = ApartmentGeometry.of(proj);
+  for (var ri = 0; ri < proj.rooms.length; ri++) {
+    final room = proj.rooms[ri];
+    final g = apt.rooms[ri];
     if (!g.closed) {
       for (var i = 0; i + 1 < g.path.length; i++) {
         lines.add(PLine(Layer.sketch, g.path[i], g.path[i + 1]));
@@ -104,7 +107,7 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
     }
     final n = g.inner.length;
     fills.add(PPoly(Layer.roomFill, [g.inner]));
-    walls.add(PPoly(Layer.wallFill, [g.outer, g.inner]));
+    bands.add(PPoly(Layer.wallFill, [g.outer, g.inner]));
     for (final p in g.outer) {
       grow(p);
     }
@@ -125,29 +128,57 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
       final len = g.edgeLen(i);
       final oa = g.outer[i], ob = g.outer[(i + 1) % n];
       final ops = (byWall[i] ?? [])..sort((x, y) => x.offset.compareTo(y.offset));
-
-      // wall outlines split by openings (DXF)
       double sOf(Offset p) => (p - a).dx * u.dx + (p - a).dy * u.dy;
-      void split(Offset base, double s0, double s1) {
+
+      // Shared stretches of this wall (ApartmentGeometry): the neighbour's
+      // inner face is the other face of the same physical wall.
+      final shares = apt.sharesOf(ri, i);
+      double tAt(double s0, double s1) {
+        for (final sh in shares) {
+          if (s1 > sh.s0 + 0.5 && s0 < sh.s1 - 0.5) return sh.thickness;
+        }
+        return t;
+      }
+
+      // Openings of the neighbour in a shared stretch also cut this face.
+      final partnerGaps = <(double, double)>[];
+      for (final sh in shares) {
+        final og = apt.rooms[sh.otherRoom];
+        final ob0 = og.inner[sh.otherEdge];
+        final ou = og.dir(sh.otherEdge);
+        for (final o in proj.rooms[sh.otherRoom].openings) {
+          if (o.wall != sh.otherEdge) continue;
+          final x0 = sOf(ob0 + ou * o.offset), x1 = sOf(ob0 + ou * (o.offset + o.width));
+          final lo = math.max(math.min(x0, x1), sh.s0), hi = math.min(math.max(x0, x1), sh.s1);
+          if (hi - lo > 1) partnerGaps.add((lo, hi));
+        }
+      }
+
+      // wall outlines split at gaps (DXF)
+      void split(Offset base, double s0, double s1, List<(double, double)> gaps) {
+        gaps.sort((x, y) => x.$1.compareTo(y.$1));
         var cur = s0;
-        for (final o in ops) {
-          final o0 = o.offset.clamp(s0, s1).toDouble();
-          final o1 = (o.offset + o.width).clamp(s0, s1).toDouble();
-          if (o0 > cur) walls.add(PLine(Layer.walls, base + u * cur, base + u * o0));
-          cur = math.max(cur, o1);
+        for (final gp in gaps) {
+          final g0 = gp.$1.clamp(s0, s1).toDouble();
+          final g1 = gp.$2.clamp(s0, s1).toDouble();
+          if (g0 > cur) walls.add(PLine(Layer.walls, base + u * cur, base + u * g0));
+          cur = math.max(cur, g1);
         }
         if (s1 > cur) walls.add(PLine(Layer.walls, base + u * cur, base + u * s1));
       }
 
-      split(a, 0, len);
-      split(a + nOut * t, sOf(oa), sOf(ob));
+      final openGaps = [for (final o in ops) (o.offset, o.offset + o.width)];
+      split(a, 0, len, [...openGaps, ...partnerGaps]);
+      // the outer face is not drawn where the wall is shared (no duplicates)
+      split(a + nOut * t, sOf(oa), sOf(ob), [...openGaps, for (final sh in shares) (sh.s0, sh.s1)]);
 
       for (final o in ops) {
         final s0 = o.offset.clamp(0, len).toDouble();
         final s1 = (o.offset + o.width).clamp(0, len).toDouble();
         if (s1 - s0 < 1) continue;
+        final te = tAt(s0, s1);
         final p0 = a + u * s0, p1 = a + u * s1;
-        final q0 = p0 + nOut * t, q1 = p1 + nOut * t;
+        final q0 = p0 + nOut * te, q1 = p1 + nOut * te;
         masks.add(PPoly(Layer.mask, [
           [p0 - nOut * 0.8, p1 - nOut * 0.8, q1 + nOut * 0.8, q0 + nOut * 0.8]
         ]));
@@ -164,7 +195,7 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
             break;
           case OpeningType.door:
             final hingeInner = o.hingeAtStart ? p0 : p1;
-            final h = o.swingIn ? hingeInner : hingeInner + nOut * t;
+            final h = o.swingIn ? hingeInner : hingeInner + nOut * te;
             final nSwing = o.swingIn ? nIn : nOut;
             final closedDir = o.hingeAtStart ? u : -u;
             lines.add(PLine(Layer.doors, h, h + nSwing * w));
@@ -248,5 +279,8 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
 
   var full = overallDims ? b.inflate(110) : b.inflate(30);
   if (abox != null) full = full.expandToInclude(abox!.inflate(20));
-  return Drawing([...fills, ...walls, ...masks, ...lines, ...dims, ...texts, ...annots], full);
+  // Wall bands first, then room floors: a thicker wall can never paint over
+  // the neighbouring room (shared walls, ARCHITECTURE_PROPOSAL §4.3).
+  return Drawing(
+      [...bands, ...fills, ...walls, ...masks, ...lines, ...dims, ...texts, ...annots], full);
 }

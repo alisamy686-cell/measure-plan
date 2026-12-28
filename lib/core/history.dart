@@ -167,6 +167,7 @@ class History extends ChangeNotifier {
           ..y = s.y
           ..rotation = s.rotation
           ..adjustClosure = s.adjustClosure
+          ..locked = s.locked
           ..walls = _reuseWalls(r.walls, s.walls)
           ..openings = _reuseOpenings(r.openings, s.openings);
       }));

@@ -19,6 +19,7 @@ class PlanPainter extends CustomPainter {
   final int? highlightWall;
   final Stroke? liveStroke; // stroke being drawn right now
   final bool thumbnail; // project cards: no dimensions, simple strokes
+  final List<Offset> markers; // issue markers (screen only)
 
   PlanPainter({
     required this.drawing,
@@ -30,6 +31,7 @@ class PlanPainter extends CustomPainter {
     this.highlightWall,
     this.liveStroke,
     this.thumbnail = false,
+    this.markers = const [],
   });
 
   static double textCm(TextSize s) => switch (s) {
@@ -107,6 +109,18 @@ class PlanPainter extends CustomPainter {
           Paint()..color = AppColors.okCanvas); // start = green
       canvas.drawCircle(openPath!.last, 7 / scale,
           Paint()..color = AppColors.issue); // end = red
+    }
+
+    for (final m in markers) {
+      canvas.drawCircle(m, 12 / scale, Paint()..color = AppColors.issue);
+      canvas.drawCircle(
+          m,
+          12 / scale,
+          Paint()
+            ..color = AppColors.paper
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2 / scale);
+      _text(canvas, m, '!', 0, 15 / scale, true, AppColors.paper);
     }
 
     if (selected != null) {

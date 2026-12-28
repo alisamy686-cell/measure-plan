@@ -3,10 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/app_settings.dart';
+import '../core/geometry/apartment_geometry.dart';
+import '../core/geometry/snapping_engine.dart';
 import '../core/history.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
@@ -123,7 +126,7 @@ class _PlanScreenState extends State<PlanScreen> {
         return;
       }
     }
-    if (d.pointerCount == 1 && _sel != null && _tool == Tool.move) {
+    if (d.pointerCount == 1 && _sel != null && _tool == Tool.move && !_sel!.locked) {
       final g = RoomGeom.of(_sel!, p);
       if (g.contains(_toWorld(d.localFocalPoint))) {
         _drag = _sel;
@@ -439,41 +442,11 @@ class _PlanScreenState extends State<PlanScreen> {
     );
   }
 
-  /// Snap axis-aligned edges of [room] to other rooms: wall-to-wall (gap =
-  /// wall thickness) or in line (gap = 0).
   void _snapRoom(Room room) {
-    final g = RoomGeom.of(room, p);
-    if (!g.closed) return;
-    const tol = 25.0;
-    double? bestX, bestY;
-    for (final o in p.rooms) {
-      if (identical(o, room)) continue;
-      final og = RoomGeom.of(o, p);
-      if (!og.closed) continue;
-      for (var i = 0; i < g.inner.length; i++) {
-        final a = g.inner[i], b = g.inner[(i + 1) % g.inner.length];
-        for (var j = 0; j < og.inner.length; j++) {
-          final c = og.inner[j], e = og.inner[(j + 1) % og.inner.length];
-          final t = og.thick[j];
-          if ((a.dx - b.dx).abs() < 1 && (c.dx - e.dx).abs() < 1) {
-            for (final cand in [c.dx - a.dx, c.dx + t - a.dx, c.dx - t - a.dx]) {
-              if (cand.abs() < tol && (bestX == null || cand.abs() < bestX.abs())) {
-                bestX = cand;
-              }
-            }
-          }
-          if ((a.dy - b.dy).abs() < 1 && (c.dy - e.dy).abs() < 1) {
-            for (final cand in [c.dy - a.dy, c.dy + t - a.dy, c.dy - t - a.dy]) {
-              if (cand.abs() < tol && (bestY == null || cand.abs() < bestY.abs())) {
-                bestY = cand;
-              }
-            }
-          }
-        }
-      }
-    }
-    room.x += bestX ?? 0;
-    room.y += bestY ?? 0;
+    final r = snapRoom(room, p);
+    room.x += r.delta.dx;
+    room.y += r.delta.dy;
+    if (r.snapped) HapticFeedback.selectionClick();
   }
 
   // ---------------------------------------------------------------- actions
@@ -549,6 +522,36 @@ class _PlanScreenState extends State<PlanScreen> {
     if (mounted) setState(() {});
   }
 
+  void _toggleLock(Room r) {
+    setState(() => r.locked = !r.locked);
+    _done(r.locked ? 'Lock room' : 'Unlock room');
+  }
+
+  void _issuesSheet(ApartmentGeometry apt) {
+    final pro = AppSettings.instance.isPro;
+    showModalBottomSheet(
+      context: context,
+      builder: (c) => SafeArea(
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+          Text('Check your plan', style: AppText.h2),
+          const SizedBox(height: 8),
+          for (final i in apt.issues)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                  i.kind == IssueKind.overlap ? Icons.layers_clear : Icons.warning_amber,
+                  color: AppColors.warning),
+              title: Text(pro ? i.pro : i.simple),
+              onTap: () {
+                Navigator.pop(c);
+                setState(() => _sel = p.rooms[i.rooms.first]);
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
   void _rotate(Room r) {
     setState(() => r.rotation = (r.rotation + 90) % 360);
     _done('Rotate room');
@@ -616,6 +619,10 @@ class _PlanScreenState extends State<PlanScreen> {
               );
             }),
           ListTile(
+            title: Text('${p.rooms.length} rooms · ${ApartmentGeometry.of(p).shared.length} shared walls',
+                style: AppText.caption),
+          ),
+          ListTile(
             title: const Text('Total net area', style: TextStyle(fontWeight: FontWeight.bold)),
             trailing: Text('${p.totalArea.toStringAsFixed(2)} m²',
                 style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -639,6 +646,7 @@ class _PlanScreenState extends State<PlanScreen> {
   @override
   Widget build(BuildContext context) {
     final drawing = buildDrawing(p);
+    final apt = ApartmentGeometry.of(p);
     final view = Matrix4.identity()
       ..translateByDouble(_t.dx, _t.dy, 0, 1)
       ..scaleByDouble(_s, _s, 1, 1);
@@ -727,7 +735,11 @@ class _PlanScreenState extends State<PlanScreen> {
                         color: AppColors.canvas,
                         child: CustomPaint(
                         painter: PlanPainter(
-                            drawing: drawing, view: view, selected: sel, liveStroke: _live),
+                            drawing: drawing,
+                            view: view,
+                            selected: sel,
+                            liveStroke: _live,
+                            markers: [for (final i in apt.issues) i.at]),
                         child: const SizedBox.expand(),
                       ),
                       ),
@@ -775,11 +787,23 @@ class _PlanScreenState extends State<PlanScreen> {
                           ? Card(
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                child: Text('Drag the selected room to move it',
+                                child: Text(
+                                    _sel!.locked
+                                        ? 'This room is locked'
+                                        : 'Drag the selected room to move it',
                                     style: Theme.of(context).textTheme.bodySmall),
                               ),
                             )
-                          : const SizedBox.shrink(),
+                          : apt.issues.isEmpty
+                              ? const SizedBox.shrink()
+                              : ActionChip(
+                                  avatar: const Icon(Icons.warning_amber,
+                                      size: 18, color: AppColors.warning),
+                                  label: Text(apt.issues.length == 1
+                                      ? '1 thing to check'
+                                      : '${apt.issues.length} things to check'),
+                                  onPressed: () => _issuesSheet(apt),
+                                ),
                 ),
               ),
             ]);
@@ -819,6 +843,8 @@ class _PlanScreenState extends State<PlanScreen> {
                       ],
                       _action(Icons.edit_outlined, 'Edit', () => _editRoom(_sel!)),
                       _action(Icons.rotate_90_degrees_cw, 'Rotate', () => _rotate(_sel!)),
+                      _action(_sel!.locked ? Icons.lock : Icons.lock_open,
+                          _sel!.locked ? 'Unlock' : 'Lock', () => _toggleLock(_sel!)),
                       _action(Icons.copy, 'Duplicate', () => _duplicate(_sel!)),
                       _action(Icons.delete_outline, 'Delete', () => _delete(_sel!),
                           color: AppColors.error),

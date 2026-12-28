@@ -174,7 +174,8 @@ void main() {
       final onShared = lines.where((l) =>
           (l.a.dx - 412).abs() < 1e-6 && (l.b.dx - 412).abs() < 1e-6).length;
       log('wall lines on the shared face x=412: $onShared (1 = no duplicates)');
-      expect(onShared, greaterThan(1)); // documents current duplicate geometry
+      // Sprint 4 (intended change): shared walls are drawn once (was 2 in 1.0).
+      expect(onShared, 1);
     });
 
     test('bounds include annotations but overall dims do not', () {
