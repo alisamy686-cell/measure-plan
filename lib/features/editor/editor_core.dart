@@ -126,11 +126,14 @@ Hit? hitTest(Project p, ApartmentGeometry apt, Offset w, double tol, double scal
       }
     }
   }
-  // 2. wall length labels (all rooms)
+  // 2. wall length labels (all rooms). The radius is about the label's own
+  // size, so a tap on the wall next to a small (zoomed-out) label still
+  // selects the wall.
+  final labelTol = math.max(16.0, tol * 0.5);
   for (final g in apt.rooms.reversed) {
     if (!g.closed) continue;
     for (var i = 0; i < g.inner.length; i++) {
-      if ((wallLabelAt(g, i) - w).distance <= tol) {
+      if ((wallLabelAt(g, i) - w).distance <= labelTol) {
         return Hit(HitKind.wallLabel, room: g.room, index: i);
       }
     }

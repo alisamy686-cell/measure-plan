@@ -2,12 +2,15 @@ package com.archmixdesign.measure_plan
 
 import android.content.Intent
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
+import com.google.ar.core.Session
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var pendingAr: MethodChannel.Result? = null
+    private var pendingSurvey: MethodChannel.Result? = null
     private var pendingPick: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -32,6 +35,38 @@ class MainActivity : FlutterActivity() {
                         @Suppress("DEPRECATION")
                         startActivityForResult(Intent(this, ArMeasureActivity::class.java), REQ_AR)
                     }
+                }
+                "surveyRoom" -> {
+                    if (pendingSurvey != null || pendingAr != null) {
+                        result.error("BUSY", "An AR screen is already open", null)
+                    } else {
+                        pendingSurvey = result
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent(this, ArSurveyActivity::class.java), REQ_SURVEY)
+                    }
+                }
+                "deviceCapabilities" -> {
+                    val caps = HashMap<String, Any>()
+                    val a = try {
+                        ArCoreApk.getInstance().checkAvailability(this)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    caps["arcore"] = a != null && (a.isSupported || a.isTransient)
+                    caps["arcoreInstalled"] = a == ArCoreApk.Availability.SUPPORTED_INSTALLED
+                    var depth = false
+                    if (a == ArCoreApk.Availability.SUPPORTED_INSTALLED) {
+                        try {
+                            val s = Session(this)
+                            depth = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+                            s.close()
+                        } catch (e: Exception) {
+                            depth = false
+                        }
+                    }
+                    caps["depth"] = depth
+                    caps["model"] = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+                    result.success(caps)
                 }
                 else -> result.notImplemented()
             }
@@ -71,6 +106,11 @@ class MainActivity : FlutterActivity() {
                     r?.success(null)
                 }
             }
+            REQ_SURVEY -> {
+                val r = pendingSurvey
+                pendingSurvey = null
+                r?.success(if (resultCode == RESULT_OK) data?.getStringExtra("survey") else null)
+            }
             REQ_PICK -> {
                 val r = pendingPick
                 pendingPick = null
@@ -99,12 +139,15 @@ class MainActivity : FlutterActivity() {
         pendingAr = null
         pendingPick?.success(null)
         pendingPick = null
+        pendingSurvey?.success(null)
+        pendingSurvey = null
         super.onDestroy()
     }
 
     companion object {
         private const val REQ_AR = 4711
         private const val REQ_PICK = 4712
+        private const val REQ_SURVEY = 4713
         private const val MAX_IMPORT_BYTES = 50 * 1024 * 1024
     }
 }

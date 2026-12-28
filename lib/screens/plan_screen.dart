@@ -20,6 +20,8 @@ import '../core/theme/app_typography.dart';
 import '../drawing.dart';
 import '../export/dxf_export.dart';
 import '../features/room_builder/guided_walls_screen.dart';
+import '../features/ar_survey/ar_survey.dart';
+import '../features/ar_survey/survey_review_screen.dart';
 import '../features/editor/dimension_editor.dart';
 import '../features/editor/editor_core.dart';
 import '../features/room_builder/new_room_screen.dart';
@@ -79,6 +81,10 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
   bool? _straighten; // null = mode default (on in Simple, off in Pro)
   Offset? _dimA;
 
+  Offset? _downPos; // where the finger first touched (drags start there)
+  Offset? _wallTap; // world point of the last tap on a wall (new openings go there)
+  double _gridStep = 1; // cm, for drawing snaps
+
   ProjectCommands get _cmd => ProjectCommands(p);
   double get _tol => 24 / _s;
 
@@ -110,6 +116,9 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
   @override
   void initState() {
     super.initState();
+    ArSurvey.capabilities().then((c) {
+      if (mounted) setState(() => _arOk = c['arcore'] == true);
+    });
     AppSettings.instance.addListener(_modeChanged);
     _h.addListener(_modeChanged);
   }
@@ -176,7 +185,8 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
             ? _dimA
             : null;
     return snapPoint(w,
-        endpoints: ends, midpoints: t.midpoints, previous: prev, tol: 16 / _s, grid: 1);
+        endpoints: ends, midpoints: t.midpoints, previous: prev, tol: 16 / _s,
+        grid: _tool == Tool.move ? 1 : _gridStep);
   }
 
   String _cursorText(PointSnap c) {
@@ -204,7 +214,11 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
       return;
     }
     if (_tool != Tool.move) return;
-    final w = _toWorld(d.localFocalPoint);
+    // A drag is recognised only after the finger has moved a little: hit
+    // test where it touched down, and measure the drag from there.
+    final down = _downPos ?? d.localFocalPoint;
+    _f0 = down;
+    final w = _toWorld(down);
     final n = _noteAt(w);
     if (n != null) {
       _dragNote = n;
@@ -242,8 +256,10 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
       if (g.contains(w)) {
         _drag = r;
         _drag0 = Offset(r.x, r.y);
+        return;
       }
     }
+    _f0 = d.localFocalPoint; // plain pan / zoom
   }
 
   void _onUpdate(ScaleUpdateDetails d) {
@@ -286,35 +302,23 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
     });
   }
 
-  /// Slides an opening along its wall, or onto the nearest wall it fits.
+  /// Slides an opening along its own wall (clamped, no overlap). The host
+  /// wall changes only through "Other wall".
   void _moveOpening(Room r, Opening o, Offset w) {
     final g = RoomGeom.of(r, p);
-    if (!g.closed) return;
-    var best = o.wall;
-    var bestD = double.infinity;
-    for (var i = 0; i < g.inner.length; i++) {
-      if (g.edgeLen(i) < o.width) continue;
-      final dd = segDist(w, g.inner[i], g.inner[(i + 1) % g.inner.length]);
-      if (dd < bestD) {
-        bestD = dd;
-        best = i;
-      }
-    }
-    final a = g.inner[best], u = g.dir(best);
+    if (!g.closed || o.wall >= g.inner.length) return;
+    final a = g.inner[o.wall], u = g.dir(o.wall);
     final along = (w - a).dx * u.dx + (w - a).dy * u.dy;
-    final len = g.edgeLen(best);
-    final off = (along - o.width / 2).clamp(0.0, len - o.width).roundToDouble();
+    final len = g.edgeLen(o.wall);
+    final off = (along - o.width / 2).clamp(0.0, math.max(0.0, len - o.width)).roundToDouble();
     final clash = r.openings.any((x) =>
-        !identical(x, o) && x.wall == best && off < x.offset + x.width - 0.5 && x.offset < off + o.width - 0.5);
+        !identical(x, o) && x.wall == o.wall && off < x.offset + x.width - 0.5 && x.offset < off + o.width - 0.5);
     if (clash) {
       _hint = 'It would overlap another opening';
       return;
     }
-    _hint = null;
-    o
-      ..wall = best
-      ..offset = off.clamp(0.0, math.max(0.0, len - o.width)).toDouble();
-    _es.wall = best;
+    _hint = '${p.fmtLen(off)} from the corner';
+    o.offset = off;
   }
 
   void _onEnd(ScaleEndDetails d) {
@@ -331,8 +335,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
       final h = _hint;
       _hint = null;
       setState(() {});
-      if (h != null && !h.contains(' ')) return; // a snap label, not an error
-      if (h != null) _toast(h);
+      if (h != null && h.contains(' ')) _toast(h); // a refusal, not a snap label
       return;
     }
     if (_dragOpening != null) {
@@ -527,6 +530,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
         case HitKind.wall:
           final r = hit!.room!;
           if (!identical(_sel, r)) _es.selectRoom(r);
+          _wallTap = w;
           _es
             ..wall = hit.index
             ..corner = null
@@ -612,6 +616,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
 
   void _pDown(PointerDownEvent e) {
     _pointers.add(e.pointer);
+    if (_pointers.length == 1) _downPos = e.localPosition;
     final w = _toWorld(e.localPosition);
     if (_pointers.length > 1) {
       if (_live != null) setState(() => _live = null);
@@ -783,6 +788,15 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
     );
   }
 
+  Widget _gridChip() => ActionChip(
+        tooltip: 'Grid step for placed points',
+        label: Text(_gridStep < 10 ? '1 cm' : _gridStep < 100 ? '${_gridStep.toStringAsFixed(0)} cm' : '1 m'),
+        onPressed: () => setState(() {
+          const steps = [1.0, 10.0, 50.0, 100.0];
+          _gridStep = steps[(steps.indexOf(_gridStep) + 1) % steps.length];
+        }),
+      );
+
   Widget _roomToolOptions() {
     final straight = _straighten ?? !AppSettings.instance.isPro;
     return Card(
@@ -795,8 +809,8 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
               showSelectedIcon: false,
               style: const ButtonStyle(visualDensity: VisualDensity.compact),
               segments: const [
-                ButtonSegment(value: false, icon: Icon(Icons.polyline, size: 18), label: Text('Points')),
-                ButtonSegment(value: true, icon: Icon(Icons.gesture, size: 18), label: Text('Freehand')),
+                ButtonSegment(value: false, icon: Icon(Icons.polyline, size: 20), tooltip: 'Tap the corners'),
+                ButtonSegment(value: true, icon: Icon(Icons.gesture, size: 20), tooltip: 'Draw the outline'),
               ],
               selected: {_freehand},
               onSelectionChanged: (v) => setState(() {
@@ -818,6 +832,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
                 selected: _snapPts,
                 onSelected: (v) => setState(() => _snapPts = v),
               ),
+              _gridChip(),
               IconButton(
                 tooltip: 'Remove last point',
                 onPressed: _draft.isEmpty ? null : () => setState(() => _draft.removeLast()),
@@ -851,6 +866,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
               selected: _snapPts,
               onSelected: (v) => setState(() => _snapPts = v),
             ),
+            _gridChip(),
           ]),
         ),
       );
@@ -1333,8 +1349,10 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
 
     final o = _es.opening;
     if (o != null && g.closed) {
-      return _panel('${o.label} · W${o.wall + 1}', '${p.fmtLen(o.width)} × ${p.fmtLen(o.height)}', [
+      final head = o.type == OpeningType.window ? ' · head ${p.fmtLen(o.sill + o.height)}' : '';
+      return _panel('${o.label} · W${o.wall + 1}', '${p.fmtLen(o.width)} × ${p.fmtLen(o.height)}$head', [
         _action(Icons.edit_outlined, 'Edit', () => _editOpening(r, o)),
+        _action(Icons.swap_horiz, 'Other wall', () => _otherWall(r, o)),
         if (o.type == OpeningType.door) ...[
           _action(Icons.flip, 'Hinge', () {
             setState(() => _cmd.updateOpening(r.id, o.id, (x) => x.hingeAtStart = !x.hingeAtStart, label: 'Flip door'));
@@ -1430,6 +1448,14 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
     }
     if (o.width > len - 10) o.width = math.max(30, len - 20).toDouble();
     o.offset = ((len - o.width) / 2).roundToDouble();
+    final tap = _wallTap;
+    if (tap != null) {
+      final a = g.inner[wall], u = g.dir(wall);
+      final along = (tap - a).dx * u.dx + (tap - a).dy * u.dy;
+      if (along > 0 && along < len) {
+        o.offset = (along - o.width / 2).clamp(0.0, len - o.width).roundToDouble();
+      }
+    }
     // move clear of openings already on this wall
     for (final x in r.openings.where((x) => x.wall == wall)) {
       if (o.offset < x.offset + x.width && x.offset < o.offset + o.width) {
@@ -1446,6 +1472,36 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
     _toast('${o.label} added. Drag it to its place, or tap Edit for exact sizes.');
   }
 
+  Future<void> _otherWall(Room r, Opening o) async {
+    final g = RoomGeom.of(r, p);
+    final to = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          ListTile(title: Text('Move the ${o.label.toLowerCase()} to', style: AppText.h2)),
+          for (var i = 0; i < g.inner.length; i++)
+            ListTile(
+              enabled: i != o.wall && g.edgeLen(i) >= o.width,
+              leading: Text('W${i + 1}', style: AppText.bodyStrong),
+              title: Text(p.fmtLen(g.edgeLen(i))),
+              subtitle: g.edgeLen(i) < o.width ? const Text('Too short') : null,
+              onTap: () => Navigator.pop(c, i),
+            ),
+        ]),
+      ),
+    );
+    if (to == null) return;
+    final len = g.edgeLen(to);
+    final err = _cmd.updateOpening(r.id, o.id, (x) {
+      x
+        ..wall = to
+        ..offset = ((len - x.width) / 2).roundToDouble();
+    }, label: 'Move ${o.label.toLowerCase()} to W${to + 1}');
+    if (err != null) _toast(err);
+    setState(() => _es.wall = o.wall);
+  }
+
   Future<void> _wallThickness(Room r, int wi) async {
     final c = TextEditingController(
         text: r.walls[wi].thickness?.toStringAsFixed(0) ?? '');
@@ -1453,13 +1509,18 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
       context: context,
       builder: (d) => AlertDialog(
         title: Text('Thickness of W${wi + 1}'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-              suffixText: 'cm', helperText: 'Empty = project default (${p.fmtLen(p.wallThickness)})'),
-        ),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Wrap(spacing: 6, children: [
+            for (final t in const [10, 12, 15, 20, 25])
+              ActionChip(label: Text('$t'), onPressed: () => Navigator.pop(d, '$t')),
+          ]),
+          TextField(
+            controller: c,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+                suffixText: 'cm', helperText: 'Empty = project default (${p.fmtLen(p.wallThickness)})'),
+          ),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Apply')),
@@ -1485,6 +1546,17 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
     RoomType.other: 'Other',
   };
 
+  static const _typeIcons = {
+    RoomType.living: Icons.weekend_outlined,
+    RoomType.bedroom: Icons.bed_outlined,
+    RoomType.kitchen: Icons.kitchen_outlined,
+    RoomType.bathroom: Icons.bathtub_outlined,
+    RoomType.corridor: Icons.door_sliding_outlined,
+    RoomType.balcony: Icons.balcony_outlined,
+    RoomType.storage: Icons.inventory_2_outlined,
+    RoomType.other: Icons.more_horiz,
+  };
+
   Future<void> _typeSheet(Room r) async {
     final t = await showModalBottomSheet<RoomType>(
       context: context,
@@ -1498,6 +1570,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final e in _typeLabels.entries)
                 ChoiceChip(
+                  avatar: Icon(_typeIcons[e.key], size: 18),
                   label: Text(e.value),
                   selected: r.type == e.key,
                   onSelected: (_) => Navigator.pop(c, e.key),
@@ -1577,7 +1650,45 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
     _toast('Column added. Drag it to its place.');
   }
 
+  bool? _arOk;
+
+  Future<void> _surveyRoom() async {
+    final json = await ArSurvey.run();
+    if (json == null || !mounted) return;
+    final Survey sv;
+    try {
+      sv = parseSurvey(json);
+    } on SurveyError catch (e) {
+      _toast(e.message);
+      return;
+    }
+    var at = Offset.zero;
+    if (p.rooms.isNotEmpty) {
+      final b = buildDrawing(p, overallDims: false).bounds;
+      at = Offset(b.right + 60, b.top + 30);
+    }
+    final r = roomFromSurvey(sv, name: 'Room ${p.rooms.length + 1}', at: at);
+    final err = _cmd.addRoom(r);
+    if (err != null) {
+      _toast(err);
+      return;
+    }
+    final used = await Navigator.push<bool>(context,
+        MaterialPageRoute(builder: (_) => SurveyReviewScreen(project: p, room: r, survey: sv)));
+    if (!mounted) return;
+    setState(() {
+      if (p.rooms.contains(r)) _es.selectRoom(r);
+    });
+    _fit();
+    if (used == true) _toast('Room added from the AR survey. Its walls keep their AR values.');
+  }
+
   void _addMenu() {
+    if (_arOk == null) {
+      ArSurvey.capabilities().then((c) {
+        if (mounted) setState(() => _arOk = c['arcore'] == true);
+      });
+    }
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
@@ -1592,6 +1703,16 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
               _addRoom();
             },
           ),
+          if (_arOk == true)
+            ListTile(
+              leading: const Icon(Icons.view_in_ar),
+              title: const Text('Survey a room with the AR camera'),
+              subtitle: const Text('Lock the floor, then aim at each corner'),
+              onTap: () {
+                Navigator.pop(c);
+                _surveyRoom();
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.pentagon_outlined),
             title: const Text('Draw a room on the plan'),

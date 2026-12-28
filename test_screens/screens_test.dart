@@ -238,13 +238,13 @@ void main() {
     await open(t, p);
     await t.tap(find.byTooltip('Draw a room'));
     await t.pump();
-    for (final w in const [Offset(624, 324), Offset(924, 324), Offset(924, 600)]) {
+    for (final w in const [Offset(640, 340), Offset(780, 340), Offset(780, 560)]) {
       await t.tapAt(at(t, w));
       await t.pump();
     }
-    final g = await t.startGesture(at(t, const Offset(700, 560)));
+    final g = await t.startGesture(at(t, const Offset(700, 520)));
     await t.pump();
-    await g.moveTo(at(t, const Offset(640, 598)));
+    await g.moveTo(at(t, const Offset(642, 556)));
     await t.pump();
     await shot(t, '13_draw_room');
     await g.cancel();

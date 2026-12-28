@@ -171,6 +171,18 @@ def patch():
             "    </application>",
             1,
         )
+    if "ArSurveyActivity" not in m:
+        m = m.replace(
+            "</application>",
+            '    <activity\n'
+            '            android:name=".ArSurveyActivity"\n'
+            '            android:exported="false"\n'
+            '            android:screenOrientation="portrait"\n'
+            '            android:configChanges="orientation|screenSize"\n'
+            '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
+            "    </application>",
+            1,
+        )
     m = re.sub(r'android:label="[^"]*"', f'android:label="{LABEL}"', m, count=1)
     man.write_text(m)
     print("patched AndroidManifest.xml")
