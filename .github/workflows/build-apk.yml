@@ -51,15 +51,16 @@ jobs:
           name: MeasurePlan-apk
           path: MeasurePlan.apk
 
-      - name: Publish release (main only)
-        if: github.ref == 'refs/heads/main'
+      # Only APKs signed with the fixed ARCHMIX key are published, so every
+      # release can be installed over the previous one (TECHNICAL_AUDIT §2.4).
+      - name: Publish release (main, signed only)
+        if: github.ref == 'refs/heads/main' && env.SIGNING == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VERSION }}-${{ github.run_number }}${{ env.SIGNING == 'release' && '' || '-dev' }}
-          name: MeasurePlan ${{ env.VERSION }} (build ${{ github.run_number }})${{ env.SIGNING == 'release' && '' || ' – dev key' }}
-          prerelease: ${{ env.SIGNING != 'release' }}
-          make_latest: ${{ env.SIGNING == 'release' }}
+          tag_name: v${{ env.VERSION }}-${{ github.run_number }}
+          name: ARCHMIX MeasurePlan ${{ env.VERSION }} (build ${{ github.run_number }})
+          make_latest: true
           body: |
-            Version ${{ env.VERSION }}, build ${{ github.run_number }}, signing: ${{ env.SIGNING }}.
-            App id: com.archmixdesign.measure_plan
+            Version ${{ env.VERSION }}, build ${{ github.run_number }}.
+            App id: com.archmixdesign.measure_plan (installs next to the old MeasurePlan 1.0).
           files: MeasurePlan.apk
