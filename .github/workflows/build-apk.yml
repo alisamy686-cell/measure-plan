@@ -63,5 +63,6 @@ jobs:
           make_latest: true
           body: |
             Version ${{ env.VERSION }}, build ${{ github.run_number }}.
-            App id: com.archmixdesign.measure_plan (installs next to the old MeasurePlan 1.0).
+            App id: com.archmixdesign.measure_plan (installs over 1.5 and keeps your projects; next to the old MeasurePlan 1.0).
+            What's new and known limits: see README.md and DEVELOPMENT.md §12. AR accuracy is not field-tested yet (AR_FIELD_TEST.md).
           files: MeasurePlan.apk
