@@ -1,0 +1,21 @@
+DXF AC1009: 0 errors, 0 fixes
+  ARC    A-DOOR           2
+  LINE   A-ANNO-DIMS      36
+  LINE   A-DOOR           2
+  LINE   A-GLAZ           10
+  LINE   A-WALL           40
+  LINE   A-WALL-CNTR      12
+  TEXT   A-ANNO-DIMS      20
+  TEXT   A-ANNO-MARKUP    1
+  TEXT   A-AREA-IDEN      6
+DXF AC1009: 0 errors, 0 fixes
+  ARC    A-DOOR           2
+  LINE   A-ANNO-DIMS      37
+  LINE   A-DOOR           2
+  LINE   A-GLAZ           15
+  LINE   A-WALL           52
+  LINE   A-WALL-CNTR      15
+  LINE   S-COLS           28
+  TEXT   A-ANNO-DIMS      25
+  TEXT   A-ANNO-MARKUP    1
+  TEXT   A-AREA-IDEN      8
