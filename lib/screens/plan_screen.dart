@@ -1249,6 +1249,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
                 Expanded(
                   child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.title),
                 ),
+                if (value != null) const SizedBox(width: 10),
                 if (value != null)
                   Flexible(
                     child: Text(value,

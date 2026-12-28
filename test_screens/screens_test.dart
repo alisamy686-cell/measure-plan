@@ -199,6 +199,7 @@ void main() {
   Future<void> settle(WidgetTester t) async {
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400)); // sheets start animating on their first frame
   }
 
   testWidgets('10 wall selected', (t) async {
@@ -225,7 +226,7 @@ void main() {
     final g = await t.startGesture(at(t, const Offset(0, 0)));
     await t.pump();
     for (var i = 1; i <= 8; i++) {
-      await g.moveTo(at(t, Offset(-15.0 * i, -10.0 * i)));
+      await g.moveTo(at(t, Offset(-30.0 * i, -20.0 * i)));
       await t.pump();
     }
     await shot(t, '12_corner_drag');
