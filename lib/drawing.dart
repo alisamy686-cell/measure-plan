@@ -248,13 +248,20 @@ Drawing buildDrawing(Project proj,
   if (overallDims && box != null) {
     // Chained dimensions (every wall corner along each side) and the overall
     // dimension outside them (TECHNICAL_AUDIT E4).
+    // Only corners on the top facade feed the top chain (and the left facade
+    // the left chain); both wall faces, so it reads wall / room / wall / room.
     final xs = <double>{}, ys = <double>{};
+    var tMax = 0.0;
+    for (final g in apt.rooms) {
+      for (final t in g.thick) {
+        tMax = math.max(tMax, t);
+      }
+    }
     for (final g in apt.rooms) {
       if (!g.closed) continue;
-      // both wall faces: the chain reads wall / room / wall / room …
       for (final q in [...g.outer, ...g.inner]) {
-        xs.add((q.dx * 2).roundToDouble() / 2);
-        ys.add((q.dy * 2).roundToDouble() / 2);
+        if (q.dy <= b.top + tMax + 0.5) xs.add((q.dx * 2).roundToDouble() / 2);
+        if (q.dx <= b.left + tMax + 0.5) ys.add((q.dy * 2).roundToDouble() / 2);
       }
     }
     _chain(dims, proj, xs.toList()..sort(), b.top - 38, horizontal: true, from: b.top);

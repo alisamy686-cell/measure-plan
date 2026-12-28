@@ -15,8 +15,17 @@ const _scales = [20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 10
 
 pw.TextDirection _dir(String s) => isRtl(s) ? pw.TextDirection.rtl : pw.TextDirection.ltr;
 
-pw.Text _t(String s, pw.TextStyle style, {pw.TextAlign? align, int? maxLines}) =>
-    pw.Text(s, style: style, textDirection: _dir(s), textAlign: align, maxLines: maxLines);
+// Arabic must be drawn with an Arabic font directly: the pdf package's Arabic
+// shaping breaks when glyphs come from a fallback font.
+pw.Font? _arabic, _arabicBold;
+
+pw.Text _t(String s, pw.TextStyle style, {pw.TextAlign? align, int? maxLines}) {
+  final rtl = isRtl(s);
+  final st = rtl && _arabic != null
+      ? style.copyWith(font: style.fontWeight == pw.FontWeight.bold ? _arabicBold : _arabic)
+      : style;
+  return pw.Text(s, style: st, textDirection: _dir(s), textAlign: align, maxLines: maxLines);
+}
 
 String fmtDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
@@ -31,6 +40,8 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
   final arabicBold = pw.Font.ttf(await rootBundle.load('assets/fonts/Amiri-Bold.ttf'));
   // ARCHMIX fonts (DESIGN_SYSTEM §9): Jost for text, Marcellus for the project
   // name, Amiri as fallback for Arabic (shaped by pw.Text).
+  _arabic = arabic;
+  _arabicBold = arabicBold;
   final jost = pw.Font.ttf(await rootBundle.load('assets/fonts/Jost.ttf'));
   final marcellus = pw.Font.ttf(await rootBundle.load('assets/fonts/Marcellus-Regular.ttf'));
   final theme = pw.ThemeData.withFont(
