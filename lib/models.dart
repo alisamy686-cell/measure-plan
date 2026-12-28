@@ -23,17 +23,25 @@ class Wall {
   double length; // cm, as measured
   double turn; // degrees to turn after this wall: +90 = right, -90 = left
   double? thickness; // cm, null = project default
+  bool sketched; // length estimated from a drawing, not measured yet
 
-  Wall({String? id, this.length = 0, this.turn = 90, this.thickness}) : id = id ?? newId();
+  Wall({String? id, this.length = 0, this.turn = 90, this.thickness, this.sketched = false})
+      : id = id ?? newId();
 
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'length': length, 'turn': turn, 'thickness': thickness};
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'length': length,
+        'turn': turn,
+        'thickness': thickness,
+        if (sketched) 'sketched': true,
+      };
 
   factory Wall.fromJson(Map<String, dynamic> j) => Wall(
         id: j['id'] as String?,
         length: (j['length'] as num?)?.toDouble() ?? 0,
         turn: (j['turn'] as num?)?.toDouble() ?? 90,
         thickness: (j['thickness'] as num?)?.toDouble(),
+        sketched: j['sketched'] as bool? ?? false,
       );
 
   Wall copy() => Wall(length: length, turn: turn, thickness: thickness);

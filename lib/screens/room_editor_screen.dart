@@ -507,7 +507,9 @@ class _WallRowState extends State<_WallRow> {
     final v = await ArMeasure.measure();
     if (v == null || !mounted) return;
     final rounded = (v * 2).roundToDouble() / 2; // 0.5 cm
-    widget.wall.length = rounded;
+    widget.wall
+      ..length = rounded
+      ..sketched = false;
     _c.text = _RoomEditorScreenState._fmt(rounded);
     widget.onChanged();
   }
@@ -535,10 +537,14 @@ class _WallRowState extends State<_WallRow> {
             decoration: InputDecoration(
               suffixText: 'cm',
               hintText: 'Length',
-              helperText: w.thickness != null ? 't = ${w.thickness!.toStringAsFixed(0)} cm' : null,
+              helperText: w.sketched
+                  ? 'Estimated – measure it'
+                  : (w.thickness != null ? 't = ${w.thickness!.toStringAsFixed(0)} cm' : null),
+              helperStyle: w.sketched ? const TextStyle(color: AppColors.info) : null,
             ),
             onChanged: (v) {
               w.length = double.tryParse(v) ?? 0;
+              w.sketched = false;
               widget.onChanged();
             },
             onSubmitted: (_) => widget.onNext(),

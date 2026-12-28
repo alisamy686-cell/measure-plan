@@ -197,7 +197,8 @@ class History extends ChangeNotifier {
       return w
         ..length = s.length
         ..turn = s.turn
-        ..thickness = s.thickness;
+        ..thickness = s.thickness
+        ..sketched = s.sketched;
     }).toList();
   }
 

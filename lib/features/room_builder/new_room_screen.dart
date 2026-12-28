@@ -7,12 +7,14 @@ import '../../core/geometry/shape_presets.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../models.dart';
+import 'sketch_room_screen.dart';
 
 /// What the user picked in [NewRoomScreen].
 class NewRoomResult {
   final Room room;
   final bool wallByWall; // walls still to be measured one by one
-  const NewRoomResult(this.room, {this.wallByWall = false});
+  final bool sketched; // walls drawn freehand: lengths must be confirmed
+  const NewRoomResult(this.room, {this.wallByWall = false, this.sketched = false});
 }
 
 const roomNames = [
@@ -51,6 +53,12 @@ class _NewRoomScreenState extends State<NewRoomScreen> {
   }
 
   String _roomName() => _name.text.trim().isEmpty ? widget.defaultName : _name.text.trim();
+
+  Future<void> _sketch() async {
+    final room = await Navigator.push<Room>(
+        context, MaterialPageRoute(builder: (_) => SketchRoomScreen(name: _roomName())));
+    if (room != null && mounted) Navigator.pop(context, NewRoomResult(room, sketched: true));
+  }
 
   void _create() {
     final s = _shape!;
@@ -113,6 +121,12 @@ class _NewRoomScreenState extends State<NewRoomScreen> {
                       s.type, {for (final p in s.params) p.key: p.initial}, showLetters: false),
                   onTap: () => _pick(s),
                 ),
+              _ShapeCard(
+                title: 'Draw it',
+                subtitle: 'Sketch the outline with a finger',
+                painter: _SketchIcon(),
+                onTap: _sketch,
+              ),
               _ShapeCard(
                 title: 'Wall by wall',
                 subtitle: 'Any shape, one wall at a time',
@@ -304,6 +318,30 @@ class _ShapeDiagram extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ShapeDiagram old) => true;
+}
+
+/// Icon for "draw it": a hand-drawn loop.
+class _SketchIcon extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final path = Path()
+      ..moveTo(w * .22, h * .3)
+      ..cubicTo(w * .4, h * .2, w * .6, h * .28, w * .78, h * .24)
+      ..cubicTo(w * .8, h * .45, w * .74, h * .6, w * .8, h * .76)
+      ..cubicTo(w * .6, h * .8, w * .4, h * .72, w * .2, h * .78)
+      ..cubicTo(w * .24, h * .6, w * .18, h * .45, w * .22, h * .3);
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = AppColors.infoCanvas
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
 }
 
 /// Icon for "wall by wall": an open path with arrows.

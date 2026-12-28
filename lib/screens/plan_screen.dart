@@ -478,7 +478,17 @@ class _PlanScreenState extends State<PlanScreen> {
     _sel = r;
     _done('Add room');
     final simple = !AppSettings.instance.isPro;
-    if (res.wallByWall && simple) {
+    if (res.sketched) {
+      // a drawing is only a starting point: confirm every length
+      if (simple) {
+        await Navigator.push(context,
+            MaterialPageRoute(builder: (_) => GuidedWallsScreen(project: p, room: r, startAt: 0)));
+        r.removeEmptyWalls();
+        _done('Confirm walls');
+      } else {
+        await _editRoom(r);
+      }
+    } else if (res.wallByWall && simple) {
       await Navigator.push(context,
           MaterialPageRoute(builder: (_) => GuidedWallsScreen(project: p, room: r)));
       r.removeEmptyWalls();

@@ -224,7 +224,8 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
       final mid = (a + b) / 2 + nIn * 20;
       final ang = upright(math.atan2(u.dy, u.dx));
       final measured = room.walls[i].length;
-      texts.add(PText(Layer.dims, mid, proj.fmtLen(measured), ang, TextSize.small));
+      final approx = room.walls[i].sketched ? '~' : '';
+      texts.add(PText(Layer.dims, mid, '$approx${proj.fmtLen(measured)}', ang, TextSize.small));
     }
 
     final c = g.centroid;

@@ -14,7 +14,8 @@ import '../../widgets/plan_painter.dart';
 class GuidedWallsScreen extends StatefulWidget {
   final Project project;
   final Room room;
-  const GuidedWallsScreen({super.key, required this.project, required this.room});
+  final int? startAt; // first wall to show (0 when confirming a sketch)
+  const GuidedWallsScreen({super.key, required this.project, required this.room, this.startAt});
 
   @override
   State<GuidedWallsScreen> createState() => _GuidedWallsScreenState();
@@ -31,7 +32,7 @@ class _GuidedWallsScreenState extends State<GuidedWallsScreen> {
   void initState() {
     super.initState();
     if (r.walls.isEmpty) r.walls.add(Wall());
-    _i = r.walls.length - 1;
+    _i = (widget.startAt ?? r.walls.length - 1).clamp(0, r.walls.length - 1);
     _syncField();
     ArMeasure.isSupported().then((v) {
       if (mounted) setState(() => _arOk = v);
@@ -57,7 +58,10 @@ class _GuidedWallsScreenState extends State<GuidedWallsScreen> {
       History.of(widget.project).checkpoint('Measure walls', mergeKey: 'guided:${r.id}');
 
   void _setLength(String v) {
-    setState(() => _wall.length = double.tryParse(v) ?? 0);
+    setState(() {
+      _wall.length = double.tryParse(v) ?? 0;
+      _wall.sketched = false;
+    });
     _save();
   }
 
@@ -71,6 +75,8 @@ class _GuidedWallsScreenState extends State<GuidedWallsScreen> {
       _focus.requestFocus();
       return;
     }
+    _wall.sketched = false; // "Next" confirms the shown length
+    _save();
     setState(() {
       if (_i == r.walls.length - 1) r.walls.add(Wall());
       _i++;
@@ -181,6 +187,12 @@ class _GuidedWallsScreenState extends State<GuidedWallsScreen> {
         ),
         Expanded(
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
+            if (_wall.sketched)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('Estimated from your drawing – measure this wall and type the real length.',
+                    style: AppText.caption.copyWith(color: AppColors.info)),
+              ),
             Row(children: [
               Text('WALL ${_i + 1}', style: AppText.label.copyWith(color: AppColors.goldLight)),
               const Spacer(),
