@@ -141,7 +141,6 @@ class History extends ChangeNotifier {
   }
 
   /// Copies [src] into [dst], reusing objects with the same id.
-  @visibleForTesting
   static void restoreInto(Project dst, Project src) {
     dst
       ..name = src.name
@@ -154,7 +153,25 @@ class History extends ChangeNotifier {
       ..paper = src.paper
       ..unit = src.unit
       ..drawingNo = src.drawingNo
-      ..revisions = src.revisions;
+      ..revisions = src.revisions
+      ..links = src.links
+      ..columns = _reuseById(dst.columns, src.columns, (c) => c.id, (o, s) {
+        o
+          ..shape = s.shape
+          ..width = s.width
+          ..depth = s.depth
+          ..x = s.x
+          ..y = s.y
+          ..rotation = s.rotation
+          ..kind = s.kind
+          ..label = s.label;
+      })
+      ..dimensions = _reuseById(dst.dimensions, src.dimensions, (d) => d.id, (o, s) {
+        o
+          ..a = s.a
+          ..b = s.b
+          ..offset = s.offset;
+      });
 
     final rooms = {for (final r in dst.rooms) r.id: r};
     dst.rooms
@@ -170,6 +187,17 @@ class History extends ChangeNotifier {
           ..rotation = s.rotation
           ..adjustClosure = s.adjustClosure
           ..locked = s.locked
+          ..type = s.type
+          ..customType = s.customType
+          ..geometryMode = s.geometryMode
+          ..vertices = _reuseById(r.vertices, s.vertices, (v) => v.id, (o, v) {
+            o
+              ..x = v.x
+              ..y = v.y
+              ..source = v.source;
+          })
+          ..walkSource = s.walkSource
+          ..survey = s.survey
           ..walls = _reuseWalls(r.walls, s.walls)
           ..openings = _reuseOpenings(r.openings, s.openings);
       }));
@@ -191,6 +219,18 @@ class History extends ChangeNotifier {
       ..addAll(src.strokes);
   }
 
+  /// Keeps existing objects (matched by id) so screens holding them stay live.
+  static List<T> _reuseById<T>(
+      List<T> old, List<T> src, String Function(T) id, void Function(T old, T src) copy) {
+    final byId = {for (final o in old) id(o): o};
+    return src.map((s) {
+      final o = byId[id(s)];
+      if (o == null) return s;
+      copy(o, s);
+      return o;
+    }).toList();
+  }
+
   static List<Wall> _reuseWalls(List<Wall> old, List<Wall> src) {
     final byId = {for (final w in old) w.id: w};
     return src.map((s) {
@@ -200,7 +240,9 @@ class History extends ChangeNotifier {
         ..length = s.length
         ..turn = s.turn
         ..thickness = s.thickness
-        ..sketched = s.sketched;
+        ..sketched = s.sketched
+        ..measured = s.measured
+        ..corrections = s.corrections;
     }).toList();
   }
 

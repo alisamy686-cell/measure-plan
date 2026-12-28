@@ -7,16 +7,29 @@ import 'polygon_utils.dart';
 /// One wall segment shared by two rooms: room A's edge [edgeA] faces room B's
 /// edge [edgeB] across a gap of [thickness] cm, over [s0]..[s1] measured along
 /// A's edge from its start (ARCHITECTURE_PROPOSAL §4.3).
+/// How a facing pair was classified (V2 D5).
+enum ShareState {
+  auto, // gap equals the wall thickness (±0.5 cm): one wall, no question needed
+  confirmed, // the user joined them (SharedWallLink)
+  suggested, // within tolerance but not exact: shown as a suggestion only
+}
+
 class SharedWall {
   final int roomA, edgeA, roomB, edgeB;
   final double s0, s1; // along A's edge
   final double b0, b1; // the same interval along B's edge
-  final double thickness;
+  final double thickness; // the measured gap between the inner faces
+  final ShareState state;
+  final SharedWallLink? link;
   const SharedWall(this.roomA, this.edgeA, this.roomB, this.edgeB, this.s0, this.s1,
-      this.b0, this.b1, this.thickness);
+      this.b0, this.b1, this.thickness,
+      {this.state = ShareState.auto, this.link});
+
+  /// Drawn as one physical wall (suggestions are not).
+  bool get joined => state != ShareState.suggested;
 }
 
-enum IssueKind { overlap, gap, openRoom, misclosure }
+enum IssueKind { overlap, gap, openRoom, misclosure, invalidShape, brokenLink, thicknessMismatch }
 
 class GeomIssue {
   final IssueKind kind;
@@ -45,13 +58,14 @@ class ApartmentGeometry {
   static const maxGap = 60.0; // cm: farther apart is "not neighbours"
 
   final List<RoomGeom> rooms;
-  final List<SharedWall> shared;
+  final List<SharedWall> shared; // joined (auto + confirmed)
+  final List<SharedWall> suggestions; // waiting for the user
   final List<GeomIssue> issues;
 
   /// room index -> edge index -> shared intervals on that edge.
   final Map<int, Map<int, List<EdgeShare>>> byEdge;
 
-  ApartmentGeometry._(this.rooms, this.shared, this.issues, this.byEdge);
+  ApartmentGeometry._(this.rooms, this.shared, this.suggestions, this.issues, this.byEdge);
 
   List<EdgeShare> sharesOf(int room, int edge) => byEdge[room]?[edge] ?? const [];
 
@@ -74,6 +88,10 @@ class ApartmentGeometry {
               '${g.room.name}: open polygon (${g.room.walls.length} walls).'));
         }
         continue;
+      }
+      for (final pi in g.issues) {
+        issues.add(GeomIssue(IssueKind.invalidShape, [i], g.inner[pi.index.clamp(0, g.inner.length - 1)],
+            '"${g.room.name}": ${pi.message}', '${g.room.name}: ${pi.kind} at ${pi.index + 1}.'));
       }
       if (g.misclosure > 5) {
         issues.add(GeomIssue(IssueKind.misclosure, [i], g.centroid,
@@ -119,11 +137,29 @@ class ApartmentGeometry {
             final s1 = math.min(la, math.max(sb0, sb1));
             if (s1 - s0 < minOverlap) continue;
             final t = math.max(ga.thick[i], gb.thick[j]);
-            if (d <= t + thicknessTol) {
+            final wa = ga.room.walls[i].id, wb = gb.room.walls[j].id;
+            final link = p.links
+                .where((l) => l.matches(ga.room.id, wa, gb.room.id, wb))
+                .firstOrNull;
+            if (link?.status == LinkStatus.rejected) continue;
+            if (d <= t + thicknessTol || link?.status == LinkStatus.confirmed && d <= maxGap) {
               // the same interval measured along B's edge
               final pa = a0 + ua * s0, pb = a0 + ua * s1;
               final q0 = _dot(pa - b0, ub), q1 = _dot(pb - b0, ub);
-              shared.add(SharedWall(a, i, b, j, s0, s1, math.min(q0, q1), math.max(q0, q1), d));
+              final state = link != null
+                  ? ShareState.confirmed
+                  : ((d - ga.thick[i]).abs() <= 0.5 || (d - gb.thick[j]).abs() <= 0.5)
+                      ? ShareState.auto
+                      : ShareState.suggested;
+              shared.add(SharedWall(a, i, b, j, s0, s1, math.min(q0, q1), math.max(q0, q1), d,
+                  state: state, link: link));
+              if (state != ShareState.suggested && (ga.thick[i] - gb.thick[j]).abs() > 0.5) {
+                issues.add(GeomIssue(IssueKind.thicknessMismatch, [a, b], a0 + ua * ((s0 + s1) / 2),
+                    '"${ga.room.name}" and "${gb.room.name}" give their shared wall different thicknesses.',
+                    'Thickness mismatch on shared wall ${ga.room.name} W${i + 1} '
+                        '(${ga.thick[i].toStringAsFixed(0)}) / ${gb.room.name} W${j + 1} '
+                        '(${gb.thick[j].toStringAsFixed(0)}); gap ${d.toStringAsFixed(1)} cm.'));
+              }
             } else if (d <= 2 * t + 20) {
               issues.add(GeomIssue(IssueKind.gap, [a, b], a0 + ua * ((s0 + s1) / 2) + nOutA * (d / 2),
                   'There is a ${d.toStringAsFixed(0)} cm gap between "${ga.room.name}" and "${gb.room.name}". '
@@ -136,6 +172,21 @@ class ApartmentGeometry {
       }
     }
 
+    // confirmed links whose walls no longer face each other
+    for (final l in p.links.where((l) => l.status == LinkStatus.confirmed)) {
+      final found = shared.any((s) => s.link == l);
+      if (found) continue;
+      final ra = p.rooms.indexWhere((r) => r.id == l.roomA);
+      final rb = p.rooms.indexWhere((r) => r.id == l.roomB);
+      if (ra < 0 || rb < 0) continue;
+      issues.add(GeomIssue(IssueKind.brokenLink, [ra, rb], (gs[ra].centroid + gs[rb].centroid) / 2,
+          '"${p.rooms[ra].name}" and "${p.rooms[rb].name}" were joined but their walls no longer meet.',
+          'Broken shared-wall link ${p.rooms[ra].name} / ${p.rooms[rb].name}.'));
+    }
+
+    final suggestions = shared.where((s) => !s.joined).toList();
+    shared.removeWhere((s) => !s.joined);
+
     final byEdge = <int, Map<int, List<EdgeShare>>>{};
     void add(int r, int e, EdgeShare s) =>
         byEdge.putIfAbsent(r, () => {}).putIfAbsent(e, () => []).add(s);
@@ -143,7 +194,7 @@ class ApartmentGeometry {
       add(s.roomA, s.edgeA, EdgeShare(s.s0, s.s1, s.thickness, s.roomB, s.edgeB, false));
       add(s.roomB, s.edgeB, EdgeShare(s.b0, s.b1, s.thickness, s.roomA, s.edgeA, true));
     }
-    return ApartmentGeometry._(gs, shared, issues, byEdge);
+    return ApartmentGeometry._(gs, shared, suggestions, issues, byEdge);
   }
 
   static bool _overlaps(RoomGeom ga, RoomGeom gb) {
