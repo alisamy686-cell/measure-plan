@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:measure_plan/core/geometry/shape_presets.dart';
+import 'package:measure_plan/features/ar_survey/ar_survey.dart';
 import 'package:measure_plan/drawing.dart';
 import 'package:measure_plan/export/dxf_export.dart';
 import 'package:measure_plan/export/pdf_export.dart';
@@ -51,5 +52,26 @@ void main() {
     File('${dir.path}/sample_arch.pdf')
         .writeAsBytesSync(await buildPdf(p, profile: DrawingProfile.architectural));
     expect(rootBundle, isNotNull);
+  });
+
+  test('write V2 sample exports', () async {
+    final dir = Directory('test_screens/shots')..createSync(recursive: true);
+    final p = sample()..paper = 'A3';
+    p.rooms[0].type = RoomType.bedroom;
+    p.rooms[1].type = RoomType.bedroom;
+    p.rooms[2].type = RoomType.living;
+    // an AR-surveyed room (recorded payload), one wall corrected, tape refs
+    final sv = parseSurvey(File('test/fixtures/ar_survey_rect.json').readAsStringSync());
+    final ar = roomFromSurvey(sv, name: 'Kitchen', at: const Offset(630, 312))..type = RoomType.kitchen;
+    ar.openings.add(Opening(type: OpeningType.window, wall: 1, offset: 80, width: 120, height: 120, sill: 100));
+    (ar.survey!['tape'] = <String, dynamic>{})[ar.walls[0].id] = 401.0;
+    p.rooms.add(ar);
+    p.columns.addAll([
+      StructColumn(x: 406, y: 306, width: 30, depth: 30),
+      StructColumn(shape: ColumnShape.circle, x: 300, y: 600, width: 40),
+    ]);
+    p.dimensions.add(DimensionNote(a: const Offset(0, 312), b: const Offset(1030, 312), offset: -330));
+    File('${dir.path}/sample_v2.pdf').writeAsBytesSync(await buildPdf(p, surveyAppendix: true));
+    File('${dir.path}/sample_v2.dxf').writeAsStringSync(buildDxf(p));
   });
 }

@@ -30,7 +30,23 @@ pw.Text _t(String s, pw.TextStyle style, {pw.TextAlign? align, int? maxLines}) {
 String fmtDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
-Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.survey}) async {
+const _typeNames = {
+  RoomType.living: 'Living',
+  RoomType.bedroom: 'Bedroom',
+  RoomType.kitchen: 'Kitchen',
+  RoomType.bathroom: 'Bathroom',
+  RoomType.corridor: 'Corridor',
+  RoomType.balcony: 'Balcony',
+  RoomType.storage: 'Storage',
+  RoomType.other: 'Other',
+};
+
+String roomTypeName(Room r) =>
+    r.type == RoomType.other ? (r.customType ?? 'Other') : (_typeNames[r.type] ?? '-');
+
+/// [surveyAppendix] adds the AR survey quality table (Pro).
+Future<Uint8List> buildPdf(Project p,
+    {DrawingProfile profile = DrawingProfile.survey, bool surveyAppendix = false}) async {
   final doc = pw.Document(
       title: p.name, author: p.engineer, creator: 'ARCHMIX MeasurePlan', subject: 'Floor plan');
   final fmt = (p.paper == 'A4' ? PdfPageFormat.a4 : PdfPageFormat.a3).landscape;
@@ -224,6 +240,7 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
     rows.add([
       '$i',
       r.name,
+      roomTypeName(r),
       g.area.toStringAsFixed(2),
       (g.perimeter / 100).toStringAsFixed(2),
       (r.height / 100).toStringAsFixed(2),
@@ -243,6 +260,28 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
         o.type == OpeningType.window ? o.sill.toStringAsFixed(0) : '-',
         o.offset.toStringAsFixed(0),
         o.type == OpeningType.door ? (o.swingIn ? 'In' : 'Out') : '-',
+      ]);
+    }
+  }
+
+  final surveyRows = <List<String>>[];
+  for (final r in p.rooms) {
+    if (r.survey == null) continue;
+    final g = RoomGeom.of(r, p);
+    final tape = (r.survey!['tape'] as Map?) ?? const {};
+    for (var k = 0; k < r.walls.length; k++) {
+      final w = r.walls[k];
+      final m = w.measured;
+      if (m == null || m.source != MeasureSource.arMeasured) continue;
+      final t = tape[w.id];
+      surveyRows.add([
+        r.name,
+        'W${k + 1}',
+        m.value.toStringAsFixed(1),
+        switch (m.quality) { 'high' => 'HIGH', 'low' => 'LOW', _ => 'VERIFY' },
+        g.closed ? g.edgeLen(k).toStringAsFixed(1) : w.length.toStringAsFixed(1),
+        t is num ? t.toStringAsFixed(1) : '-',
+        (w.corrections.isEmpty ? 'AR' : 'corrected'),
       ]);
     }
   }
@@ -287,7 +326,7 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
     build: (ctx) => [
       pw.Text('Room schedule', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
       pw.SizedBox(height: 6),
-      table(['#', 'Room', 'Area m²', 'Perimeter m', 'Ceiling m', 'Net wall area m²', 'Closing err. cm'],
+      table(['#', 'Room', 'Type', 'Area m²', 'Perimeter m', 'Ceiling m', 'Net wall area m²', 'Closing err. cm'],
           rows),
       pw.SizedBox(height: 4),
       pw.Align(
@@ -301,6 +340,39 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
         pw.SizedBox(height: 6),
         table(['Room', 'Type', 'Wall', 'Width cm', 'Height cm', 'Sill cm', 'From wall start cm', 'Opens'],
             opRows),
+      ],
+      if (p.columns.isNotEmpty) ...[
+        pw.SizedBox(height: 16),
+        pw.Text('Columns', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 6),
+        table(['#', 'Shape', 'Size cm', 'Rotation °', 'Kind', 'Label'], [
+          for (var k = 0; k < p.columns.length; k++)
+            [
+              'C${k + 1}',
+              p.columns[k].shape.name,
+              p.columns[k].shape == ColumnShape.circle
+                  ? 'Ø ${p.columns[k].width.toStringAsFixed(0)}'
+                  : p.columns[k].shape == ColumnShape.square
+                      ? '${p.columns[k].width.toStringAsFixed(0)} × ${p.columns[k].width.toStringAsFixed(0)}'
+                      : '${p.columns[k].width.toStringAsFixed(0)} × ${p.columns[k].depth.toStringAsFixed(0)}',
+              p.columns[k].rotation.toStringAsFixed(0),
+              p.columns[k].kind,
+              p.columns[k].label ?? '',
+            ]
+        ]),
+      ],
+      if (surveyAppendix && surveyRows.isNotEmpty) ...[
+        pw.SizedBox(height: 16),
+        pw.Text('AR survey quality', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 6),
+        table(['Room', 'Wall', 'AR cm', 'Quality', 'Drawn cm', 'Tape cm', 'Source'], surveyRows),
+        pw.SizedBox(height: 4),
+        pw.Text(
+          'Quality is a rule, not an accuracy figure: HIGH = on the detected floor, steady within 1 cm, '
+          'within 3 m; VERIFY = beyond the detected floor, 1–3 cm spread, 3–6 m, or floor drift; '
+          'LOW = 3–5 cm spread or tracking interrupted. Check VERIFY and LOW walls with a tape.',
+          style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+        ),
       ],
       if (p.revisions.isNotEmpty) ...[
         pw.SizedBox(height: 16),

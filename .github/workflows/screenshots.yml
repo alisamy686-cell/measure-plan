@@ -30,7 +30,9 @@ jobs:
           pdftoppm -png -r 50 sample_A3.pdf sample_A3
           pdftoppm -png -r 70 sample_A4.pdf sample_A4
           pdftoppm -png -r 50 sample_arch.pdf sample_arch
+          pdftoppm -png -r 50 sample_v2.pdf sample_v2
           python3 ../../tool/render_exports.py sample.dxf | tee dxf_audit.txt
+          python3 ../../tool/render_exports.py sample_v2.dxf | tee -a dxf_audit.txt
       - name: Publish to the 'screenshots' branch
         run: |
           cd test_screens/shots

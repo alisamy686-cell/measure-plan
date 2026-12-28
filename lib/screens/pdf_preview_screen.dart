@@ -16,6 +16,7 @@ class PdfPreviewScreen extends StatefulWidget {
 
 class _PdfPreviewScreenState extends State<PdfPreviewScreen> {
   var _profile = DrawingProfile.survey;
+  var _appendix = false;
 
   @override
   Widget build(BuildContext context) {
@@ -43,10 +44,17 @@ class _PdfPreviewScreenState extends State<PdfPreviewScreen> {
               onSelectionChanged: (s) => setState(() => _profile = s.first),
             ),
           ),
+        if (AppSettings.instance.isPro && project.rooms.any((r) => r.survey != null))
+          SwitchListTile(
+            dense: true,
+            title: const Text('Add the AR survey quality table'),
+            value: _appendix,
+            onChanged: (v) => setState(() => _appendix = v),
+          ),
         Expanded(
           child: PdfPreview(
-            key: ValueKey(_profile),
-            build: (_) => buildPdf(project, profile: _profile),
+            key: ValueKey('$_profile$_appendix'),
+            build: (_) => buildPdf(project, profile: _profile, surveyAppendix: _appendix),
             canChangePageFormat: false,
             canChangeOrientation: false,
             canDebug: false,
