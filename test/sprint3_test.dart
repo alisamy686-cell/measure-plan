@@ -144,7 +144,7 @@ void main() {
       final start = j(p);
       final rnd = math.Random(7);
       var steps = 0;
-      for (var i = 0; i < 300; i++) {
+      for (var i = 0; i < History.maxSteps - 10; i++) {
         final r = p.rooms[rnd.nextInt(p.rooms.length)];
         switch (rnd.nextInt(4)) {
           case 0:
@@ -163,6 +163,21 @@ void main() {
         h.undo();
       }
       expect(j(p), start);
+    });
+
+    test('history keeps at most maxSteps', () {
+      final p = legacy();
+      final h = History.of(p);
+      for (var i = 0; i < History.maxSteps + 20; i++) {
+        p.rooms.first.x = i + 1.0;
+        h.checkpoint('op$i');
+      }
+      var n = 0;
+      while (h.canUndo) {
+        h.undo();
+        n++;
+      }
+      expect(n, History.maxSteps);
     });
   });
 }

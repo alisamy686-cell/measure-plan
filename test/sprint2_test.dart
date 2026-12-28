@@ -25,7 +25,8 @@ void main() {
   test('rectangle preset equals hand-entered walls', () {
     final preset = shapeWalls(ShapeType.rectangle, {'A': 500, 'B': 400});
     final hand = [Wall(length: 500), Wall(length: 400), Wall(length: 500), Wall(length: 400)];
-    expect(preset.map((w) => w.toJson()).toList(), hand.map((w) => w.toJson()).toList());
+    Map<String, dynamic> noId(Wall w) => w.toJson()..remove('id');
+    expect(preset.map(noId).toList(), hand.map(noId).toList());
   });
 
   test('autoClose adds the missing wall so the room closes', () {
