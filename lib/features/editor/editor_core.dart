@@ -126,25 +126,30 @@ Hit? hitTest(Project p, ApartmentGeometry apt, Offset w, double tol, double scal
       }
     }
   }
-  // 2. wall length labels (all rooms). The radius is about the label's own
-  // size, so a tap on the wall next to a small (zoomed-out) label still
-  // selects the wall.
+  // 2. wall length labels (all rooms). A label wins over an opening,
+  // suggestion or wall only when it is nearer to the touch: zoomed out, a
+  // label and its wall are within one finger of each other.
   final labelTol = math.max(16.0, tol * 0.5);
+  Hit? label;
+  var dLabel = double.infinity;
   for (final g in apt.rooms.reversed) {
     if (!g.closed) continue;
     for (var i = 0; i < g.inner.length; i++) {
-      if ((wallLabelAt(g, i) - w).distance <= labelTol) {
-        return Hit(HitKind.wallLabel, room: g.room, index: i);
+      final d = (wallLabelAt(g, i) - w).distance;
+      if (d <= labelTol && d < dLabel) {
+        dLabel = d;
+        label = Hit(HitKind.wallLabel, room: g.room, index: i);
       }
     }
   }
-  // 3. openings
+  // 3. openings (distance 0 inside the band)
   for (final g in apt.rooms.reversed) {
     if (!g.closed) continue;
     for (final o in g.room.openings) {
       if (o.wall < 0 || o.wall >= g.inner.length) continue;
       final q = openingQuad(g, o);
-      if (pointInPolygon(q, w) || segDist(w, q[0], q[1]) <= tol / 2 || segDist(w, q[2], q[3]) <= tol / 2) {
+      final d = pointInPolygon(q, w) ? 0.0 : math.min(segDist(w, q[0], q[1]), segDist(w, q[2], q[3]));
+      if (d <= tol / 2 && d < dLabel) {
         return Hit(HitKind.opening, room: g.room, index: o.wall, opening: o);
       }
     }
@@ -152,19 +157,26 @@ Hit? hitTest(Project p, ApartmentGeometry apt, Offset w, double tol, double scal
   // 4. shared-wall suggestions
   for (final s in apt.suggestions) {
     final (a, b) = suggestionSegment(apt, s);
-    if (segDist(w, a, b) <= tol) return Hit(HitKind.suggestion, suggestion: s);
+    final d = segDist(w, a, b);
+    if (d <= tol && d < dLabel) return Hit(HitKind.suggestion, suggestion: s);
   }
-  // 5. walls (inner face to outer face)
+  // 5. walls (distance from the band, 0 inside it)
+  Hit? wall;
+  var dWall = double.infinity;
   for (final g in apt.rooms.reversed) {
     if (!g.closed) continue;
     for (var i = 0; i < g.inner.length; i++) {
       final a = g.inner[i], b = g.inner[(i + 1) % g.inner.length];
       final mid = -g.nIn(i) * (g.thick[i] / 2);
-      if (segDist(w, a + mid, b + mid) <= math.max(tol / 2, g.thick[i] / 2 + tol / 3)) {
-        return Hit(HitKind.wall, room: g.room, index: i);
+      final d = math.max(0.0, segDist(w, a + mid, b + mid) - g.thick[i] / 2);
+      if (d <= tol / 3 && d < dWall) {
+        dWall = d;
+        wall = Hit(HitKind.wall, room: g.room, index: i);
       }
     }
   }
+  if (wall != null && dWall < dLabel) return wall;
+  if (label != null) return label;
   // 6. columns
   for (final c in p.columns.reversed) {
     final o = c.outline();

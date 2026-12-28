@@ -39,6 +39,15 @@ void main() {
       expect(hit(wallLabelAt(g, 1))?.index, 1);
     });
 
+    test('zoomed out: the nearer of a label and a wall wins', () {
+      final g = RoomGeom.of(r, p);
+      // tol 60 cm as at the fit-to-screen zoom
+      final onWall = hitTest(p, ApartmentGeometry.of(p), const Offset(406, 150), 60, 0.4, sel);
+      expect(onWall?.kind, HitKind.wall);
+      final onLabel = hitTest(p, ApartmentGeometry.of(p), wallLabelAt(g, 1), 60, 0.4, sel);
+      expect(onLabel?.kind, HitKind.wallLabel);
+    });
+
     test('opening, wall, room', () {
       expect(hit(const Offset(140, -6))?.kind, HitKind.opening); // in the band of W1
       expect(hit(const Offset(300, -6))?.kind, HitKind.wall);
