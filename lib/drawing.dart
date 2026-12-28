@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect;
 
 import 'core/geometry/apartment_geometry.dart';
+import 'core/geometry/dimension_engine.dart';
 import 'models.dart';
 
 /// Renderer-agnostic drawing primitives in model space (cm, y-down).
@@ -237,11 +238,7 @@ Drawing buildDrawing(Project proj,
 
       // wall length label (measured value), inside the room
       if (profile == DrawingProfile.architectural) continue;
-      final mid = (a + b) / 2 + nIn * 20;
-      final ang = upright(math.atan2(u.dy, u.dx));
-      final measured = room.walls[i].length;
-      final approx = room.walls[i].sketched ? '~' : '';
-      texts.add(PText(Layer.dims, mid, '$approx${proj.fmtLen(measured)}', ang, TextSize.small));
+      texts.add(wallLabel(proj, g, room, i));
     }
 
     final c = g.centroid;
@@ -263,54 +260,12 @@ Drawing buildDrawing(Project proj,
     }
   }
 
-  // manual dimensions
-  for (final d in proj.dimensions) {
-    final ab = d.b - d.a;
-    final l = ab.distance;
-    if (l < 1) continue;
-    final u = ab / l, n = Offset(-u.dy, u.dx);
-    final a2 = d.a + n * d.offset, b2 = d.b + n * d.offset;
-    dims.add(PLine(Layer.dims, a2, b2));
-    if (d.offset.abs() > 2) {
-      dims.add(PLine(Layer.dims, d.a + n * (d.offset.sign * 4), a2 + n * (d.offset.sign * 6)));
-      dims.add(PLine(Layer.dims, d.b + n * (d.offset.sign * 4), b2 + n * (d.offset.sign * 6)));
-    }
-    const tick = 8.0;
-    final tk = (u + n) * (tick / math.sqrt2);
-    dims.add(PLine(Layer.dims, a2 - tk, a2 + tk));
-    dims.add(PLine(Layer.dims, b2 - tk, b2 + tk));
-    dims.add(PText(Layer.dims, (a2 + b2) / 2 + n * -15, proj.fmtLen(l),
-        upright(math.atan2(u.dy, u.dx)), TextSize.small));
-    grow(a2);
-    grow(b2);
-  }
+  // manual dimensions (dimension engine)
+  manualDimensions(dims, proj, grow);
 
   final b = box ?? const Rect.fromLTWH(0, 0, 500, 400);
 
-  if (overallDims && box != null) {
-    // Chained dimensions (every wall corner along each side) and the overall
-    // dimension outside them (TECHNICAL_AUDIT E4).
-    // Only corners on the top facade feed the top chain (and the left facade
-    // the left chain); both wall faces, so it reads wall / room / wall / room.
-    final xs = <double>{}, ys = <double>{};
-    var tMax = 0.0;
-    for (final g in apt.rooms) {
-      for (final t in g.thick) {
-        tMax = math.max(tMax, t);
-      }
-    }
-    for (final g in apt.rooms) {
-      if (!g.closed) continue;
-      for (final q in [...g.outer, ...g.inner]) {
-        if (q.dy <= b.top + tMax + 0.5) xs.add((q.dx * 2).roundToDouble() / 2);
-        if (q.dx <= b.left + tMax + 0.5) ys.add((q.dy * 2).roundToDouble() / 2);
-      }
-    }
-    _chain(dims, proj, xs.toList()..sort(), b.top - 38, horizontal: true, from: b.top);
-    _chain(dims, proj, [b.left, b.right], b.top - 76, horizontal: true, from: b.top, big: true);
-    _chain(dims, proj, ys.toList()..sort(), b.left - 38, horizontal: false, from: b.left);
-    _chain(dims, proj, [b.top, b.bottom], b.left - 76, horizontal: false, from: b.left, big: true);
-  }
+  if (overallDims && box != null) facadeChains(dims, proj, apt, b);
 
   final annots = <Prim>[];
   Rect? abox;
@@ -341,32 +296,4 @@ Drawing buildDrawing(Project proj,
   // the neighbouring room (shared walls, ARCHITECTURE_PROPOSAL §4.3).
   return Drawing(
       [...bands, ...fills, ...walls, ...masks, ...cols, ...lines, ...dims, ...texts, ...annots], full);
-}
-
-/// One dimension chain: [at] is the line's y (horizontal) or x (vertical),
-/// [from] the drawing edge the extension lines start near.
-void _chain(List<Prim> out, Project proj, List<double> stops, double at,
-    {required bool horizontal, required double from, bool big = false}) {
-  // drop stops closer than 1 cm to the previous one
-  final s = <double>[];
-  for (final v in stops) {
-    if (s.isEmpty || v - s.last >= 1) s.add(v);
-  }
-  if (s.length < 2) return;
-  const tick = 10.0;
-  Offset p(double along, double across) =>
-      horizontal ? Offset(along, across) : Offset(across, along);
-  out.add(PLine(Layer.dims, p(s.first, at), p(s.last, at)));
-  for (final v in s) {
-    final dir = at < from ? 1.0 : -1.0;
-    out.add(PLine(Layer.dims, p(v, from - dir * 8), p(v, at - dir * 8)));
-    out.add(PLine(Layer.dims, p(v, at) + Offset(-tick, tick), p(v, at) + Offset(tick, -tick)));
-  }
-  for (var i = 0; i + 1 < s.length; i++) {
-    final len = s[i + 1] - s[i];
-    if (len < 35 && !big) continue; // too short to label
-    final mid = (s[i] + s[i + 1]) / 2;
-    out.add(PText(Layer.dims, p(mid, at - 15), proj.fmtLen(len), horizontal ? 0 : -math.pi / 2,
-        big ? TextSize.medium : TextSize.small));
-  }
 }

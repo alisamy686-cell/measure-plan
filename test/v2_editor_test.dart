@@ -137,6 +137,16 @@ void main() {
       expect(dxf, contains('A-WALL-CNTR'));
     });
 
+    test('overlapping manual dimensions are stacked, stored offsets unchanged', () {
+      final p = Project(rooms: [rect(400, 300)])
+        ..dimensions.add(DimensionNote(a: const Offset(0, 500), b: const Offset(400, 500)))
+        ..dimensions.add(DimensionNote(a: const Offset(100, 500), b: const Offset(300, 500)));
+      final labels = buildDrawing(p).prims.whereType<PText>().where((t) => t.layer == Layer.dims && t.p.dy > 400).toList();
+      expect(labels.length, 2);
+      expect((labels[0].p.dy - labels[1].p.dy).abs(), closeTo(25, 1e-6));
+      expect(p.dimensions[1].offset, 0);
+    });
+
     test('a shared wall gets one centre line', () {
       final a = rect(400, 300), b = rect(300, 300, x: 412);
       final p = Project(rooms: [a, b], wallThickness: 12);

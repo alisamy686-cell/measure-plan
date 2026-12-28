@@ -1,0 +1,81 @@
+{
+ "version": 1,
+ "units": "m",
+ "floorY": -1.2,
+ "points": [
+  {
+   "id": "p1",
+   "seq": 1,
+   "x": 0.7,
+   "y": -1.2,
+   "z": -1.5,
+   "t": 1766900000000,
+   "tracking": "TRACKING",
+   "planeId": "a1b2",
+   "onPlane": true,
+   "depthConfidence": null,
+   "spreadCm": 0.6,
+   "distanceM": 1.8,
+   "quality": "high",
+   "driftCm": 0.3,
+   "confirmed": true
+  },
+  {
+   "id": "p2",
+   "seq": 2,
+   "x": 4.164102,
+   "y": -1.2,
+   "z": 0.5,
+   "t": 1766900004000,
+   "tracking": "TRACKING",
+   "planeId": "a1b2",
+   "onPlane": true,
+   "depthConfidence": null,
+   "spreadCm": 0.8,
+   "distanceM": 2.4,
+   "quality": "high",
+   "driftCm": 0.3,
+   "confirmed": true
+  },
+  {
+   "id": "p3",
+   "seq": 3,
+   "x": 2.664102,
+   "y": -1.2,
+   "z": 3.098076,
+   "t": 1766900008000,
+   "tracking": "TRACKING",
+   "planeId": "a1b2",
+   "onPlane": false,
+   "depthConfidence": null,
+   "spreadCm": 2.4,
+   "distanceM": 3.4,
+   "quality": "verify",
+   "driftCm": 0.3,
+   "confirmed": true
+  },
+  {
+   "id": "p4",
+   "seq": 4,
+   "x": -0.8,
+   "y": -1.2,
+   "z": 1.098076,
+   "t": 1766900012000,
+   "tracking": "TRACKING",
+   "planeId": "a1b2",
+   "onPlane": true,
+   "depthConfidence": null,
+   "spreadCm": 3.6,
+   "distanceM": 2.1,
+   "quality": "low",
+   "driftCm": 0.3,
+   "confirmed": true
+  }
+ ],
+ "warnings": [],
+ "device": {
+  "model": "Test Phone",
+  "depth": false
+ },
+ "capturedAt": 1766900020000
+}
