@@ -1,60 +1,22 @@
-# MeasurePlan – site measurement → floor plan PDF / DXF
+# ARCHMIX MeasurePlan
 
-Android app (Flutter) for finishing engineers and contractors: measure an apartment
-wall by wall, place the rooms, and export a dimensioned floor plan.
+Measure your apartment. Draw your floor plan. Export a professional drawing.
 
-## Features
-- **Projects** stored offline on the phone (no internet needed), with search, duplicate and delete.
-- **Wall-by-wall rooms**: type each wall length in cm, tap the corner button to switch
-  between right 90° / left 90°, or set any custom angle and per-wall thickness.
-  Keyboard "Next" jumps to the next wall and adds a new one at the end.
-- **Quick rectangle** for simple rooms.
-- **Closing error check**: shows how far the last wall misses the start point
-  (green ≤ 2 cm, orange ≤ 5 cm, red > 5 cm). Error can be distributed over all walls
-  (compass rule), or **Auto-close** adds the missing wall.
-- **AR camera measuring** (ARCore phones): the cube icon next to any length opens a
-  point-to-point tape measure. Typical accuracy is ±1–3 cm, so for final dimensions use a tape or laser.
-- **Doors, windows, openings** on any wall: distance from the green or red corner, width,
-  height, sill, hinge side and swing direction – with a live preview.
-- **Plan canvas**: tap a room to select it, drag it to move, rotate it 90°, duplicate it,
-  pinch to zoom. Rooms snap wall-to-wall (gap = wall thickness) or in line.
-- **PDF** (A3 or A4 landscape): plan with walls, doors with swing arcs, windows, every
-  wall length, room names and areas, overall dimensions, north arrow, scale bar, and an
-  automatic standard scale (1:50, 1:75, 1:100 …). The title block shows project, client,
-  address, engineer, date, scale and net area. Sheet 2 has the room schedule (area,
-  perimeter, ceiling, net wall area) and the door and window schedule.
-- **DXF** (AutoCAD R12, units = cm) with layers A-WALL, A-DOOR, A-GLAZ, A-ANNO-DIMS, A-AREA-IDEN.
+An Android app by **ARCHMIX – For Finishing**, for both homeowners (Simple mode) and finishing engineers (Professional mode).
 
-## Build the APK
+## What it does
+- **Rooms, three ways:** pick a shape (rectangle, square, L, U) and type its measurements; **draw it** with your finger and confirm the lengths; or measure **wall by wall**, guided step by step.
+- **Doors, windows, openings:** width, height, sill, hinge side and opening direction, with a live preview.
+- **Whole apartment:** place rooms, snap them together. A wall shared by two rooms is drawn once. Overlaps and gaps are flagged. Rooms can be rotated, duplicated and locked.
+- **Undo / redo** for every change.
+- **Markup:** draw and write notes (Arabic or English) on the plan, with finger or stylus.
+- **Camera measuring (ARCore phones):** level or direct distance. Treat it as a check: use a tape or laser for final figures.
+- **PDF:** survey plan or architectural plan, A4/A3, automatic standard scale, chained dimensions, ARCHMIX title block (drawing no., revision, sheet), room, door/window and revision schedules.
+- **DXF** for AutoCAD (cm, layered), and **.mplan** project files to back up or move projects between phones.
+- Works fully **offline**.
 
-### Option A – GitHub (no PC setup)
-1. Create a new GitHub repository and upload everything in this folder.
-2. GitHub Actions runs **Build APK** automatically (about 8 minutes).
-3. Open the run → *Artifacts* → download **MeasurePlan-apk** → install it on the phone.
+## Install
+Download `MeasurePlan.apk` from the latest [release](https://github.com/alisamy686-cell/measure-plan/releases) and open it on the phone. Later releases install over it and keep your projects.
 
-### Option B – on your PC (Flutter installed)
-```bash
-flutter create --platforms=android --org com.measureplan --project-name measure_plan .
-python3 tool/patch_android.py
-flutter run            # or: flutter build apk --release
-```
-
-## Measuring workflow
-1. Stand in a corner and start with the wall on your left or right. Measure each
-   wall at skirting level, then go around the room in one direction.
-2. After each wall, set the corner: **R 90°** for a normal corner, **L 90°** for an inside
-   (re-entrant) corner, or use ⋮ → custom angle.
-3. Check the closing error. If it is red, re-measure the longest walls.
-4. Add doors and windows. Measure the distance from the corner to the edge of the opening.
-5. Go back to the plan, drag the rooms into place (snap helps), then export the PDF or DXF.
-
-## Project layout
-```
-lib/models.dart             data model + room geometry (closure, offsets, area)
-lib/drawing.dart            shared drawing primitives (screen / PDF / DXF)
-lib/screens/…               projects, plan canvas, room editor, opening editor, PDF preview
-lib/export/pdf_export.dart  PDF sheets
-lib/export/dxf_export.dart  DXF writer
-android_src/*.kt            native ARCore measuring screen + Flutter channel
-tool/patch_android.py       wires the AR screen into the generated Android project
-```
+## Develop
+See [DEVELOPMENT.md](DEVELOPMENT.md). The design documents are `TECHNICAL_AUDIT.md`, `ARCHITECTURE_PROPOSAL.md`, `IMPLEMENTATION_ROADMAP.md` and `DESIGN_SYSTEM.md`.
