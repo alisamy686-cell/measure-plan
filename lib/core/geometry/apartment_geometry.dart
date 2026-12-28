@@ -89,8 +89,8 @@ class ApartmentGeometry {
         final gb = gs[b];
         if (!gb.closed) continue;
 
-        // ---- overlap: any proper edge crossing, or a vertex inside the other
-        if (_overlaps(ga.inner, gb.inner)) {
+        // ---- overlap: any proper edge crossing, or interior points inside the other
+        if (_overlaps(ga, gb)) {
           issues.add(GeomIssue(IssueKind.overlap, [a, b], (ga.centroid + gb.centroid) / 2,
               '"${ga.room.name}" and "${gb.room.name}" overlap. Move one of them.',
               'Overlap: ${ga.room.name} / ${gb.room.name}.'));
@@ -146,23 +146,36 @@ class ApartmentGeometry {
     return ApartmentGeometry._(gs, shared, issues, byEdge);
   }
 
-  static bool _overlaps(List<Offset> a, List<Offset> b) {
+  static bool _overlaps(RoomGeom ga, RoomGeom gb) {
+    final a = ga.inner, b = gb.inner;
     for (var i = 0; i < a.length; i++) {
       final p1 = a[i], p2 = a[(i + 1) % a.length];
       for (var j = 0; j < b.length; j++) {
         if (_cross(p1, p2, b[j], b[(j + 1) % b.length])) return true;
       }
     }
-    // containment: a vertex strictly inside (shrunk 1 cm to ignore touching)
+    // Rooms can overlap without any proper crossing (edges lying on each
+    // other's lines), so also test points just inside each room.
     bool inside(List<Offset> poly, Offset q) {
       if (!pointInPolygon(poly, q)) return false;
       for (var k = 0; k < poly.length; k++) {
-        if (_segDist(q, poly[k], poly[(k + 1) % poly.length]) < 1) return false;
+        if (_segDist(q, poly[k], poly[(k + 1) % poly.length]) < 0.5) return false;
       }
       return true;
     }
 
-    return a.any((q) => inside(b, q)) || b.any((q) => inside(a, q));
+    Iterable<Offset> probes(RoomGeom g) sync* {
+      for (var i = 0; i < g.inner.length; i++) {
+        final p0 = g.inner[i], p1 = g.inner[(i + 1) % g.inner.length];
+        final n = g.nIn(i) * 1.5;
+        for (final f in const [0.05, 0.5, 0.95]) {
+          yield Offset.lerp(p0, p1, f)! + n;
+        }
+      }
+      yield g.centroid;
+    }
+
+    return probes(gb).any((q) => inside(a, q)) || probes(ga).any((q) => inside(b, q));
   }
 
   /// Proper crossing of two segments (touching / collinear do not count).

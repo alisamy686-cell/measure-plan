@@ -169,8 +169,13 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
 
       final openGaps = [for (final o in ops) (o.offset, o.offset + o.width)];
       split(a, 0, len, [...openGaps, ...partnerGaps]);
-      // the outer face is not drawn where the wall is shared (no duplicates)
-      split(a + nOut * t, sOf(oa), sOf(ob), [...openGaps, for (final sh in shares) (sh.s0, sh.s1)]);
+      // The outer face is not drawn where the wall is shared (no duplicates);
+      // a share that reaches an end of the wall also hides the corner stub.
+      split(a + nOut * t, sOf(oa), sOf(ob), [
+        ...openGaps,
+        for (final sh in shares)
+          (sh.s0 <= 0.5 ? double.negativeInfinity : sh.s0, sh.s1 >= len - 0.5 ? double.infinity : sh.s1),
+      ]);
 
       for (final o in ops) {
         final s0 = o.offset.clamp(0, len).toDouble();
