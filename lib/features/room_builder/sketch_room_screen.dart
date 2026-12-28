@@ -60,7 +60,7 @@ class _SketchRoomScreenState extends State<SketchRoomScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Text(
             r == null
-                ? 'Draw the outline of the room with one finger, in one go. Each square is 1 m.'
+                ? 'Draw the outline of the room with one finger, in one go. Each large square is 1 m.'
                 : 'Corners were straightened. Next you will confirm each length with a real measurement.',
             style: AppText.body.copyWith(color: AppColors.textSecondary),
           ),
@@ -139,8 +139,8 @@ class _SketchPainter extends CustomPainter {
       ..color = AppColors.gridMinor
       ..strokeWidth = 1;
     final major = Paint()
-      ..color = AppColors.gridMajor
-      ..strokeWidth = 1;
+      ..color = AppColors.boundary.withValues(alpha: 0.55)
+      ..strokeWidth = 1.2;
     final half = pxPerM / 2;
     var k = 0;
     for (double x = 0; x <= size.width; x += half, k++) {
