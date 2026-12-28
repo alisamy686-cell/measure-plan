@@ -1250,7 +1250,13 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
                   child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.title),
                 ),
                 if (value != null)
-                  Text(value, style: AppText.numeric.copyWith(color: AppColors.goldLight)),
+                  Flexible(
+                    child: Text(value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: AppText.numeric.copyWith(color: AppColors.goldLight)),
+                  ),
                 IconButton(
                     tooltip: 'Close',
                     icon: const Icon(Icons.close),
@@ -1985,12 +1991,17 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: SizedBox(
-          width: 72,
+          width: 76,
           height: 56,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, color: color ?? AppColors.textSecondary),
             const SizedBox(height: 2),
-            Text(label, style: AppText.caption.copyWith(color: color ?? AppColors.textSecondary)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label,
+                  maxLines: 1,
+                  style: AppText.caption.copyWith(color: color ?? AppColors.textSecondary)),
+            ),
           ]),
         ),
       );

@@ -89,7 +89,7 @@ void main() {
     final p = await open(t);
     await t.tap(find.byTooltip('Draw a room'));
     await t.pump();
-    for (final w in const [Offset(600, 0), Offset(900, 0), Offset(900, 250), Offset(600, 250), Offset(601, 1)]) {
+    for (final w in const [Offset(50, 50), Offset(350, 50), Offset(350, 250), Offset(50, 250), Offset(51, 51)]) {
       await t.tapAt(at(t, w));
       await t.pump();
     }
@@ -97,7 +97,7 @@ void main() {
     final nr = p.rooms.last;
     expect(nr.isPolygon, isTrue);
     expect(nr.walls.length, 4);
-    expect(RoomGeom.of(nr, p).area, closeTo(7.5, 0.05));
+    expect(RoomGeom.of(nr, p).area, closeTo(6.0, 0.05));
     expect(nr.walls.every((w) => w.sketched), isTrue); // drawn, not measured
     await done(t);
   }, timeout: const Timeout(Duration(seconds: 60)));
