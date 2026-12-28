@@ -696,6 +696,7 @@ class _PlanScreenState extends State<PlanScreen> {
                 setState(() {});
               }
               if (v == 'snap') setState(() => _snap = !_snap);
+              if (v == 'grid') AppSettings.instance.toggleGrid();
               if (v == 'clear') _clearDrawings();
             },
             itemBuilder: (_) => [
@@ -706,6 +707,10 @@ class _PlanScreenState extends State<PlanScreen> {
                   child: const Text('Export DXF (AutoCAD)')),
               const PopupMenuItem(value: 'mplan', child: Text('Export project file (.mplan)')),
               CheckedPopupMenuItem(value: 'snap', checked: _snap, child: const Text('Snap rooms')),
+              CheckedPopupMenuItem(
+                  value: 'grid',
+                  checked: AppSettings.instance.showGrid,
+                  child: const Text('Show grid')),
               PopupMenuItem(
                   value: 'clear',
                   enabled: p.strokes.isNotEmpty || p.notes.isNotEmpty,
@@ -749,7 +754,8 @@ class _PlanScreenState extends State<PlanScreen> {
                             view: view,
                             selected: sel,
                             liveStroke: _live,
-                            markers: [for (final i in apt.issues) i.at]),
+                            markers: [for (final i in apt.issues) i.at],
+                            grid: AppSettings.instance.showGrid),
                         child: const SizedBox.expand(),
                       ),
                       ),

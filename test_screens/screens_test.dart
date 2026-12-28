@@ -11,6 +11,7 @@ import 'package:measure_plan/core/geometry/shape_presets.dart';
 import 'package:measure_plan/core/theme/app_theme.dart';
 import 'package:measure_plan/features/room_builder/guided_walls_screen.dart';
 import 'package:measure_plan/features/room_builder/new_room_screen.dart';
+import 'package:measure_plan/features/room_builder/sketch_room_screen.dart';
 import 'package:measure_plan/main.dart';
 import 'package:measure_plan/models.dart';
 import 'package:measure_plan/screens/plan_screen.dart';
@@ -120,6 +121,7 @@ void main() {
     final size = t.view.physicalSize / t.view.devicePixelRatio;
     await t.tapAt(Offset(size.width * 0.33, size.height * 0.42));
     await t.pump();
+    await t.pump(const Duration(milliseconds: 400)); // let the FAB animate out
     await shot(t, '04_plan_selected');
   });
 
@@ -156,5 +158,27 @@ void main() {
     await t.pump();
     await shot(t, '08_room_editor_pro');
     AppSettings.instance.setMode(AppMode.simple);
+  });
+
+  testWidgets('09 sketch room', (t) async {
+    await phone(t);
+    await t.pumpWidget(app(const SketchRoomScreen(name: 'Kitchen')));
+    await t.pump();
+    final pts = <Offset>[];
+    const c = [Offset(70, 220), Offset(330, 226), Offset(326, 420), Offset(200, 416), Offset(204, 520), Offset(74, 516)];
+    for (var i = 0; i < c.length; i++) {
+      final a = c[i], b = c[(i + 1) % c.length];
+      for (var k = 0; k < 12; k++) {
+        pts.add(Offset.lerp(a, b, k / 12)! + Offset((k % 3) * 1.5, (k % 2) * 2.0));
+      }
+    }
+    pts.add(c.first + const Offset(5, 3));
+    final g = await t.startGesture(pts.first);
+    for (final p in pts.skip(1)) {
+      await g.moveTo(p);
+    }
+    await g.up();
+    await t.pump();
+    await shot(t, '09_sketch');
   });
 }

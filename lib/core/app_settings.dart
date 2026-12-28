@@ -16,6 +16,7 @@ class AppSettings extends ChangeNotifier {
 
   AppMode mode = AppMode.simple;
   String lastEngineer = '';
+  bool showGrid = true;
   bool loaded = false;
 
   bool get isPro => mode == AppMode.pro;
@@ -29,6 +30,7 @@ class AppSettings extends ChangeNotifier {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
         mode = AppMode.values.firstWhere((m) => m.name == j['mode'], orElse: () => AppMode.simple);
         lastEngineer = j['lastEngineer'] as String? ?? '';
+        showGrid = j['showGrid'] as bool? ?? true;
       }
     } catch (_) {
       // Bad settings must never block the app; defaults are fine.
@@ -40,13 +42,20 @@ class AppSettings extends ChangeNotifier {
   Future<void> _save() async {
     try {
       final f = await _file();
-      await f.writeAsString(jsonEncode({'mode': mode.name, 'lastEngineer': lastEngineer}));
+      await f.writeAsString(
+          jsonEncode({'mode': mode.name, 'lastEngineer': lastEngineer, 'showGrid': showGrid}));
     } catch (_) {}
   }
 
   void setMode(AppMode m) {
     if (m == mode) return;
     mode = m;
+    notifyListeners();
+    _save();
+  }
+
+  void toggleGrid() {
+    showGrid = !showGrid;
     notifyListeners();
     _save();
   }

@@ -20,6 +20,7 @@ class PlanPainter extends CustomPainter {
   final Stroke? liveStroke; // stroke being drawn right now
   final bool thumbnail; // project cards: no dimensions, simple strokes
   final List<Offset> markers; // issue markers (screen only)
+  final bool grid; // 10 cm / 1 m drafting grid (screen only)
 
   PlanPainter({
     required this.drawing,
@@ -32,6 +33,7 @@ class PlanPainter extends CustomPainter {
     this.liveStroke,
     this.thumbnail = false,
     this.markers = const [],
+    this.grid = false,
   });
 
   static double textCm(TextSize s) => switch (s) {
@@ -49,6 +51,7 @@ class PlanPainter extends CustomPainter {
     canvas.transform(view.storage);
     final scale = view.getMaxScaleOnAxis();
     final hair = 1.2 / scale; // ~1.2 px regardless of zoom
+    if (grid) _grid(canvas, size, scale);
 
     final roomFill = Paint()..color = AppColors.roomFill;
     final wallFill = Paint()..color = AppColors.wallFill;
@@ -172,6 +175,30 @@ class PlanPainter extends CustomPainter {
       }
     }
     canvas.restore();
+  }
+
+  void _grid(Canvas canvas, Size size, double scale) {
+    final inv = Matrix4.tryInvert(view);
+    if (inv == null) return;
+    Offset w(Offset s) => MatrixUtils.transformPoint(inv, s);
+    final a = w(Offset.zero), b = w(Offset(size.width, size.height));
+    final x0 = math.min(a.dx, b.dx), x1 = math.max(a.dx, b.dx);
+    final y0 = math.min(a.dy, b.dy), y1 = math.max(a.dy, b.dy);
+    void lines(double step, Color color) {
+      if (step * scale < 6) return; // too dense to be useful
+      final p = Paint()
+        ..color = color
+        ..strokeWidth = 1 / scale;
+      for (var x = (x0 / step).floorToDouble() * step; x <= x1; x += step) {
+        canvas.drawLine(Offset(x, y0), Offset(x, y1), p);
+      }
+      for (var y = (y0 / step).floorToDouble() * step; y <= y1; y += step) {
+        canvas.drawLine(Offset(x0, y), Offset(x1, y), p);
+      }
+    }
+
+    lines(10, AppColors.gridMinor);
+    lines(100, AppColors.gridMajor);
   }
 
   void _stroke(Canvas canvas, List<Offset> pts, int color, double width) {

@@ -66,6 +66,12 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
     @Volatile private var addRequested = false
     @Volatile private var undoRequested = false
     @Volatile private var finalCm: Double? = null
+    @Volatile private var final3d: Double? = null
+    @Volatile private var finalH: Double? = null
+    // Wall lengths are horizontal: by default the height difference between
+    // the two points is ignored (TECHNICAL_AUDIT N1). Toggle for slopes/heights.
+    @Volatile private var horizontal = true
+    private lateinit var modeBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,6 +115,10 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
         btn("Cancel") { setResult(RESULT_CANCELED); finish() }
         btn("Undo") { undoRequested = true }
         btn("+ Point") { addRequested = true }
+        modeBtn = btn("Level") {
+            horizontal = !horizontal
+            modeBtn.text = if (horizontal) "Level" else "Direct"
+        }
         useBtn = btn("Use") { finalCm?.let { done(it) } }
         useBtn.isEnabled = false
         root.addView(bar, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM))
@@ -116,7 +126,11 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     private fun done(cm: Double) {
-        setResult(RESULT_OK, Intent().putExtra("cm", cm))
+        val data = Intent().putExtra("cm", cm)
+        final3d?.let { data.putExtra("cm3d", it) }
+        finalH?.let { data.putExtra("cmHorizontal", it) }
+        data.putExtra("horizontal", horizontal)
+        setResult(RESULT_OK, data)
         finish()
     }
 
@@ -248,18 +262,25 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
         var live: PointF? = null
         val msg: String
         var result: Double? = null
+        val mode = if (horizontal) "level" else "direct"
         when (anchors.size) {
             0 -> msg = if (hit != null) "Aim the circle at the first point, then tap + Point"
                        else "Looking for a surface… aim at the floor or a wall"
             1 -> if (hit != null) {
                 live = PointF(viewW / 2f, viewH / 2f)
-                msg = String.format(Locale.US, "%.1f cm  –  tap + Point at the end", dist(anchors[0].pose, hit.hitPose))
+                msg = String.format(Locale.US, "%.1f cm (%s)  –  tap + Point at the end",
+                    dist(anchors[0].pose, hit.hitPose, horizontal), mode)
             } else {
                 msg = "Aim at a surface for the second point"
             }
             else -> {
-                result = dist(anchors[0].pose, anchors[1].pose)
-                msg = String.format(Locale.US, "%.1f cm  –  tap Use, or Undo", result)
+                val d3 = dist(anchors[0].pose, anchors[1].pose, false)
+                val dh = dist(anchors[0].pose, anchors[1].pose, true)
+                final3d = d3
+                finalH = dh
+                result = if (horizontal) dh else d3
+                msg = String.format(Locale.US, "%.1f cm (%s)  ·  direct %.1f  ·  level %.1f\nCamera = check only. Tap Use, or Undo",
+                    result, mode, d3, dh)
             }
         }
         post(msg, hit != null, pts, live, result)
@@ -277,9 +298,11 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
         }
     }
 
-    private fun dist(a: Pose, b: Pose): Double {
+    /** Distance in cm. ARCore's world y axis points up (gravity aligned), so
+     *  the level (horizontal) distance ignores it. */
+    private fun dist(a: Pose, b: Pose, level: Boolean): Double {
         val dx = a.tx() - b.tx()
-        val dy = a.ty() - b.ty()
+        val dy = if (level) 0f else a.ty() - b.ty()
         val dz = a.tz() - b.tz()
         return sqrt((dx * dx + dy * dy + dz * dz).toDouble()) * 100.0
     }
