@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
+import 'core/geometry/polygon_utils.dart';
+
 /// All lengths are stored in centimetres. Model space is y-down (like the screen).
 
 String newId() =>
@@ -153,6 +155,32 @@ class Room {
       if (walls[i].length <= 0) removeWallAt(i);
     }
     openings.removeWhere((o) => o.wall < 0 || o.wall >= walls.length);
+  }
+
+  /// Adds the wall that closes the room exactly: the last wall's corner is
+  /// turned towards the start point. Returns the new wall, or null when the
+  /// room already closes or has fewer than 2 walls.
+  Wall? autoClose() {
+    if (walls.length < 2) return null;
+    final pts = RoomGeom.localPath(this);
+    final v = pts.first - pts.last;
+    if (v.distance < 0.5) return null;
+    double heading = 0;
+    for (var i = 0; i < walls.length - 1; i++) {
+      heading += walls[i].turn;
+    }
+    double norm(double a) {
+      a = a % 360;
+      if (a > 180) a -= 360;
+      if (a <= -180) a += 360;
+      return a;
+    }
+
+    final need = math.atan2(v.dy, v.dx) * 180 / math.pi;
+    walls.last.turn = norm(need - heading);
+    final w = Wall(length: (v.distance * 10).roundToDouble() / 10, turn: norm(0 - need));
+    walls.add(w);
+    return w;
   }
 
   Room copy() => Room.fromJson(toJson())
@@ -364,16 +392,12 @@ class RoomGeom {
     final path = local.map(place).toList();
     final inner = poly.map(place).toList();
 
-    double signed = 0, per = 0;
-    for (var i = 0; i < inner.length; i++) {
-      final a = inner[i], b = inner[(i + 1) % inner.length];
-      signed += a.dx * b.dy - b.dx * a.dy;
-      per += (b - a).distance;
-    }
+    final signed = signedArea2(inner);
+    final per = perimeter(inner);
     final orient = signed >= 0 ? 1.0 : -1.0;
     final thick = List<double>.generate(
         inner.length, (i) => r.walls[i].thickness ?? proj.wallThickness);
-    final outer = inner.length >= 3 ? _offset(inner, thick, orient) : <Offset>[];
+    final outer = inner.length >= 3 ? offsetPolygon(inner, thick, orient) : <Offset>[];
     return RoomGeom._(r, path, inner, outer, thick, mis,
         signed.abs() / 2 / 10000, per, orient);
   }
@@ -394,65 +418,13 @@ class RoomGeom {
   double edgeLen(int i) =>
       (inner[(i + 1) % inner.length] - inner[i]).distance;
 
-  static List<Offset> _offset(List<Offset> v, List<double> t, double orient) {
-    final n = v.length;
-    Offset nOut(int i) {
-      final d = v[(i + 1) % n] - v[i];
-      final l = d.distance == 0 ? 1.0 : d.distance;
-      return Offset(d.dy, -d.dx) / l * orient;
-    }
-
-    final out = <Offset>[];
-    for (var i = 0; i < n; i++) {
-      final p = (i - 1 + n) % n;
-      final a1 = v[p] + nOut(p) * t[p];
-      final d1 = v[i] - v[p];
-      final a2 = v[i] + nOut(i) * t[i];
-      final d2 = v[(i + 1) % n] - v[i];
-      final cross = d1.dx * d2.dy - d1.dy * d2.dx;
-      Offset q;
-      if (cross.abs() < 1e-6) {
-        q = a2;
-      } else {
-        final w = a2 - a1;
-        final s = (w.dx * d2.dy - w.dy * d2.dx) / cross;
-        q = a1 + d1 * s;
-        final maxT = math.max(t[p], t[i]);
-        if ((q - v[i]).distance > maxT * 4) q = a2; // very sharp corner
-      }
-      out.add(q);
-    }
-    return out;
-  }
-
   Offset get centroid {
     if (!closed) {
       if (path.isEmpty) return Offset(room.x, room.y);
       return path.reduce((a, b) => a + b) / path.length.toDouble();
     }
-    double a = 0, cx = 0, cy = 0;
-    for (var i = 0; i < inner.length; i++) {
-      final p = inner[i], q = inner[(i + 1) % inner.length];
-      final c = p.dx * q.dy - q.dx * p.dy;
-      a += c;
-      cx += (p.dx + q.dx) * c;
-      cy += (p.dy + q.dy) * c;
-    }
-    if (a.abs() < 1e-9) return inner.first;
-    return Offset(cx / (3 * a), cy / (3 * a));
+    return polygonCentroid(inner);
   }
 
-  bool contains(Offset p) {
-    final poly = closed ? outer : path;
-    if (poly.length < 3) return false;
-    var inside = false;
-    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      final a = poly[i], b = poly[j];
-      if ((a.dy > p.dy) != (b.dy > p.dy) &&
-          p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) {
-        inside = !inside;
-      }
-    }
-    return inside;
-  }
+  bool contains(Offset p) => pointInPolygon(closed ? outer : path, p);
 }

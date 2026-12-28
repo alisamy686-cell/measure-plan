@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -103,26 +102,8 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
 
   /// Adds (or re-computes) the final wall so the room closes exactly.
   void _autoClose() {
-    if (r.walls.length < 2) return;
-    final pts = RoomGeom.localPath(r);
-    final v = pts.first - pts.last;
-    if (v.distance < 0.5) return;
-    double heading = 0;
-    for (var i = 0; i < r.walls.length - 1; i++) {
-      heading += r.walls[i].turn;
-    }
-    double norm(double a) {
-      a = a % 360;
-      if (a > 180) a -= 360;
-      if (a <= -180) a += 360;
-      return a;
-    }
-
-    final need = math.atan2(v.dy, v.dx) * 180 / math.pi;
-    r.walls.last.turn = norm(need - heading);
-    final w = Wall(
-        length: (v.distance * 10).roundToDouble() / 10, turn: norm(0 - need));
-    r.walls.add(w);
+    final w = r.autoClose();
+    if (w == null) return;
     _changed();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Closing wall W${r.walls.length} = ${_fmt(w.length)} cm added')));
@@ -173,18 +154,20 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(title: Text('Wall W${i + 1}', style: const TextStyle(fontWeight: FontWeight.bold))),
-          ListTile(
-              leading: const Icon(Icons.rotate_right),
-              title: const Text('Custom corner angle…'),
-              subtitle: Text('Current turn: ${_fmt(w.turn)}°'),
-              onTap: () => Navigator.pop(c, 'angle')),
-          ListTile(
-              leading: const Icon(Icons.line_weight),
-              title: const Text('Wall thickness…'),
-              subtitle: Text(w.thickness == null
-                  ? 'Project default (${_fmt(p.wallThickness)} cm)'
-                  : '${_fmt(w.thickness!)} cm'),
-              onTap: () => Navigator.pop(c, 'thick')),
+          if (AppSettings.instance.isPro) ...[
+            ListTile(
+                leading: const Icon(Icons.rotate_right),
+                title: const Text('Custom corner angle…'),
+                subtitle: Text('Current turn: ${_fmt(w.turn)}°'),
+                onTap: () => Navigator.pop(c, 'angle')),
+            ListTile(
+                leading: const Icon(Icons.line_weight),
+                title: const Text('Wall thickness…'),
+                subtitle: Text(w.thickness == null
+                    ? 'Project default (${_fmt(p.wallThickness)} cm)'
+                    : '${_fmt(w.thickness!)} cm'),
+                onTap: () => Navigator.pop(c, 'thick')),
+          ],
           ListTile(
               leading: const Icon(Icons.vertical_align_top),
               title: const Text('Insert wall before'),
@@ -558,9 +541,9 @@ class _WallRowState extends State<_WallRow> {
               Icon(isL ? Icons.turn_left : Icons.turn_right, size: 18),
               const SizedBox(width: 4),
               Text(isR
-                  ? 'R 90°'
+                  ? (AppSettings.instance.isPro ? 'R 90°' : 'Right')
                   : isL
-                      ? 'L 90°'
+                      ? (AppSettings.instance.isPro ? 'L 90°' : 'Left')
                       : '${t.toStringAsFixed(0)}°'),
             ]),
           ),

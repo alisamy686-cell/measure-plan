@@ -6,14 +6,18 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/app_settings.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../drawing.dart';
 import '../export/dxf_export.dart';
+import '../features/room_builder/guided_walls_screen.dart';
+import '../features/room_builder/new_room_screen.dart';
 import '../models.dart';
 import '../storage.dart';
 import '../widgets/mode_chip.dart';
 import '../widgets/plan_painter.dart';
+import 'opening_editor_screen.dart';
 import 'pdf_preview_screen.dart';
 import 'project_info_screen.dart';
 import 'room_editor_screen.dart';
@@ -57,6 +61,20 @@ class _PlanScreenState extends State<PlanScreen> {
   final List<String> _history = []; // annotation ids, for undo
 
   Offset _toWorld(Offset s) => (s - _t) / _s;
+
+  void _modeChanged() => setState(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    AppSettings.instance.addListener(_modeChanged);
+  }
+
+  @override
+  void dispose() {
+    AppSettings.instance.removeListener(_modeChanged);
+    super.dispose();
+  }
 
   void _fit() {
     if (_size == Size.zero) return;
@@ -470,7 +488,12 @@ class _PlanScreenState extends State<PlanScreen> {
   }
 
   Future<void> _addRoom() async {
-    final r = Room(name: 'Room ${p.rooms.length + 1}');
+    final res = await Navigator.push<NewRoomResult>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => NewRoomScreen(defaultName: 'Room ${p.rooms.length + 1}')));
+    if (res == null || !mounted) return;
+    final r = res.room;
     if (p.rooms.isNotEmpty) {
       final b = buildDrawing(p, overallDims: false).bounds;
       r.x = b.right + 60;
@@ -478,8 +501,51 @@ class _PlanScreenState extends State<PlanScreen> {
     }
     p.rooms.add(r);
     _sel = r;
-    await _editRoom(r);
+    final simple = !AppSettings.instance.isPro;
+    if (res.wallByWall && simple) {
+      await Navigator.push(context,
+          MaterialPageRoute(builder: (_) => GuidedWallsScreen(project: p, room: r)));
+      r.removeEmptyWalls();
+      if (r.walls.isEmpty) {
+        p.rooms.remove(r);
+        _sel = null;
+      }
+      await _save();
+    } else if (res.wallByWall || !simple) {
+      await _editRoom(r);
+    } else {
+      await _save();
+    }
+    if (!mounted) return;
+    setState(() {});
     _fit();
+    if (simple && _sel != null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Room added. Use Door and Window below to add openings.')));
+    }
+  }
+
+  /// Simple-mode shortcut: add a door or window to the selected room.
+  Future<void> _addOpening(Room r, OpeningType type) async {
+    if (!RoomGeom.of(r, p).closed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Finish the room walls first.')));
+      return;
+    }
+    final o = Opening(type: type);
+    if (type == OpeningType.window) {
+      o
+        ..width = 120
+        ..height = 120
+        ..sill = 100;
+    }
+    final res = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => OpeningEditorScreen(project: p, room: r, opening: o, isNew: true)));
+    if (res == 'save') r.openings.add(o);
+    await _save();
+    if (mounted) setState(() {});
   }
 
   void _rotate(Room r) {
@@ -708,43 +774,44 @@ class _PlanScreenState extends State<PlanScreen> {
           }),
         ),
         if (_sel != null && sel != null)
-          Material(
-            elevation: 8,
+          Container(
+            decoration: const BoxDecoration(
+              color: AppColors.surface1,
+              border: Border(top: BorderSide(color: AppColors.outline)),
+            ),
             child: SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-                child: Row(children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_sel!.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        Text(sel.closed ? '${sel.area.toStringAsFixed(2)} m²' : 'Not closed'),
-                      ],
+                padding: const EdgeInsets.fromLTRB(16, 4, 4, 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    Expanded(
+                      child: Text(_sel!.name,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.title),
                     ),
+                    Text(sel.closed ? '${sel.area.toStringAsFixed(2)} m²' : 'Not closed',
+                        style: AppText.numeric.copyWith(color: AppColors.goldLight)),
+                    IconButton(
+                        tooltip: 'Close',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() => _sel = null)),
+                  ]),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(children: [
+                      if (!AppSettings.instance.isPro) ...[
+                        _action(Icons.door_front_door_outlined, 'Door',
+                            () => _addOpening(_sel!, OpeningType.door)),
+                        _action(Icons.window_outlined, 'Window',
+                            () => _addOpening(_sel!, OpeningType.window)),
+                      ],
+                      _action(Icons.edit_outlined, 'Edit', () => _editRoom(_sel!)),
+                      _action(Icons.rotate_90_degrees_cw, 'Rotate', () => _rotate(_sel!)),
+                      _action(Icons.copy, 'Duplicate', () => _duplicate(_sel!)),
+                      _action(Icons.delete_outline, 'Delete', () => _delete(_sel!),
+                          color: AppColors.error),
+                    ]),
                   ),
-                  IconButton(
-                      tooltip: 'Edit',
-                      icon: const Icon(Icons.edit),
-                      onPressed: () => _editRoom(_sel!)),
-                  IconButton(
-                      tooltip: 'Rotate 90°',
-                      icon: const Icon(Icons.rotate_90_degrees_cw),
-                      onPressed: () => _rotate(_sel!)),
-                  IconButton(
-                      tooltip: 'Duplicate',
-                      icon: const Icon(Icons.copy),
-                      onPressed: () => _duplicate(_sel!)),
-                  IconButton(
-                      tooltip: 'Delete',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _delete(_sel!)),
-                  IconButton(
-                      tooltip: 'Close',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => setState(() => _sel = null)),
                 ]),
               ),
             ),
@@ -752,6 +819,20 @@ class _PlanScreenState extends State<PlanScreen> {
       ]),
     );
   }
+
+  Widget _action(IconData icon, String label, VoidCallback onTap, {Color? color}) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: SizedBox(
+          width: 72,
+          height: 56,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, color: color ?? AppColors.textSecondary),
+            const SizedBox(height: 2),
+            Text(label, style: AppText.caption.copyWith(color: color ?? AppColors.textSecondary)),
+          ]),
+        ),
+      );
 
   Widget _miniBtn(IconData i, String tip, VoidCallback f) => Material(
         color: AppColors.surface1,
