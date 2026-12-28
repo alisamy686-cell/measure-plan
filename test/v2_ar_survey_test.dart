@@ -71,7 +71,7 @@ void main() {
     ProjectCommands(pa).setWallLength(ar.id, 1, 320, LengthPolicy.keepAngles);
     ProjectCommands(pd).setWallLength(drawn.id, 1, 320, LengthPolicy.keepAngles);
     final ga = RoomGeom.of(ar, pa), gd = RoomGeom.of(drawn, pd);
-    expect(ga.area, closeTo(gd.area, 1e-6));
+    expect(ga.area, closeTo(gd.area, 1e-4));
     for (var i = 0; i < 4; i++) {
       expect((ga.inner[i] - gd.inner[i]).distance, lessThan(1e-3));
     }

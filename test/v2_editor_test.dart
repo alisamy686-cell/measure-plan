@@ -144,7 +144,7 @@ void main() {
       final labels = buildDrawing(p).prims.whereType<PText>().where((t) => t.layer == Layer.dims && t.p.dy > 400).toList();
       expect(labels.length, 2);
       expect((labels[0].p.dy - labels[1].p.dy).abs(), closeTo(25, 1e-6));
-      expect(p.dimensions[1].offset, 0);
+      expect(p.dimensions[1].offset, p.dimensions[0].offset); // stored value untouched
     });
 
     test('a shared wall gets one centre line', () {
