@@ -6,10 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/theme/app_colors.dart';
+import '../core/theme/app_typography.dart';
 import '../drawing.dart';
 import '../export/dxf_export.dart';
 import '../models.dart';
 import '../storage.dart';
+import '../widgets/mode_chip.dart';
 import '../widgets/plan_painter.dart';
 import 'pdf_preview_screen.dart';
 import 'project_info_screen.dart';
@@ -17,7 +20,7 @@ import 'room_editor_screen.dart';
 
 enum Tool { move, pen, text, eraser }
 
-const _palette = [0xFF212121, 0xFFE53935, 0xFF1E88E5, 0xFF43A047, 0xFFFB8C00];
+const _palette = AppColors.markup;
 
 class PlanScreen extends StatefulWidget {
   final Project project;
@@ -45,7 +48,7 @@ class _PlanScreenState extends State<PlanScreen> {
 
   // drawing tools
   Tool _tool = Tool.move;
-  int _color = 0xFFE53935;
+  int _color = AppColors.markup[1];
   double _penW = 4; // cm
   bool _stylusOnly = false;
   Stroke? _live;
@@ -301,7 +304,7 @@ class _PlanScreenState extends State<PlanScreen> {
             if (existing != null)
               TextButton(
                   onPressed: () => Navigator.pop(ctx, 'delete'),
-                  child: const Text('Delete', style: TextStyle(color: Colors.red))),
+                  child: const Text('Delete', style: TextStyle(color: AppColors.error))),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(ctx, 'ok'), child: const Text('OK')),
           ],
@@ -341,13 +344,19 @@ class _PlanScreenState extends State<PlanScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: on ? Theme.of(context).colorScheme.primary : Colors.white,
-        elevation: 2,
-        shape: const CircleBorder(),
-        child: IconButton(
-          tooltip: tip,
-          icon: Icon(icon, color: on ? Colors.white : Colors.black87),
-          onPressed: () => _setTool(t),
+        color: on ? AppColors.gold : AppColors.surface1,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _setTool(t),
+          child: Tooltip(
+            message: tip,
+            child: SizedBox(
+              width: 56,
+              height: 56,
+              child: Icon(icon, color: on ? AppColors.black : AppColors.textSecondary),
+            ),
+          ),
         ),
       ),
     );
@@ -375,7 +384,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     width: 22,
                     height: w + 1,
                     decoration: BoxDecoration(
-                      color: _penW == w ? Color(_color) : Colors.grey,
+                      color: _penW == w ? Color(_color) : AppColors.outlineStrong,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
@@ -525,7 +534,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     ? '${g.area.toStringAsFixed(2)} m² · ${r.walls.length} walls · ${r.openings.length} openings'
                     : 'Not closed (${r.walls.length} walls)'),
                 trailing: g.closed && g.misclosure > 5
-                    ? const Icon(Icons.warning_amber, color: Colors.orange)
+                    ? const Icon(Icons.warning_amber, color: AppColors.warning)
                     : null,
                 onTap: () {
                   Navigator.pop(c);
@@ -558,14 +567,15 @@ class _PlanScreenState extends State<PlanScreen> {
   Widget build(BuildContext context) {
     final drawing = buildDrawing(p);
     final view = Matrix4.identity()
-      ..translate(_t.dx, _t.dy)
-      ..scale(_s, _s);
+      ..translateByDouble(_t.dx, _t.dy, 0, 1)
+      ..scaleByDouble(_s, _s, 1, 1);
     final sel = _sel != null && p.rooms.contains(_sel) ? RoomGeom.of(_sel!, p) : null;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(p.name, overflow: TextOverflow.ellipsis),
         actions: [
+          const ModeChip(),
           IconButton(
               tooltip: 'Rooms list',
               icon: const Icon(Icons.list_alt),
@@ -640,19 +650,23 @@ class _PlanScreenState extends State<PlanScreen> {
                     onScaleEnd: _onEnd,
                     onTapUp: _onTap,
                     child: ClipRect(
-                      child: CustomPaint(
+                      child: ColoredBox(
+                        color: AppColors.canvas,
+                        child: CustomPaint(
                         painter: PlanPainter(
                             drawing: drawing, view: view, selected: sel, liveStroke: _live),
                         child: const SizedBox.expand(),
+                      ),
                       ),
                     ),
                   ),
                 ),
               ),
               if (p.rooms.isEmpty)
-                const Center(
-                    child: Text('Tap "Add room" and measure wall by wall.',
-                        textAlign: TextAlign.center)),
+                Center(
+                    child: Text('Tap "Add room" to draw your first room.',
+                        textAlign: TextAlign.center,
+                        style: AppText.body.copyWith(color: AppColors.inkMuted))),
               Positioned(
                 right: 12,
                 top: 12,
@@ -740,10 +754,10 @@ class _PlanScreenState extends State<PlanScreen> {
   }
 
   Widget _miniBtn(IconData i, String tip, VoidCallback f) => Material(
-        color: Colors.white,
-        elevation: 2,
-        shape: const CircleBorder(),
-        child: IconButton(tooltip: tip, icon: Icon(i), onPressed: f),
+        color: AppColors.surface1,
+        borderRadius: BorderRadius.circular(12),
+        child: IconButton(
+            tooltip: tip, icon: Icon(i, color: AppColors.textSecondary), onPressed: f),
       );
 }
 
@@ -763,8 +777,7 @@ class _ColorDot extends StatelessWidget {
             color: Color(color),
             shape: BoxShape.circle,
             border: Border.all(
-                color: selected ? Colors.amber : Colors.white, width: selected ? 3 : 2),
-            boxShadow: const [BoxShadow(blurRadius: 2, color: Colors.black26)],
+                color: selected ? AppColors.gold : AppColors.outline, width: selected ? 3 : 1.5),
           ),
         ),
       );
@@ -775,17 +788,16 @@ class _NorthBadge extends StatelessWidget {
   const _NorthBadge({required this.angle});
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
-        elevation: 2,
-        shape: const CircleBorder(),
+        color: AppColors.surface1,
+        borderRadius: BorderRadius.circular(12),
         child: SizedBox(
           width: 48,
           height: 48,
           child: Transform.rotate(
             angle: angle * math.pi / 180,
             child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.navigation, size: 20, color: Colors.red),
-              Text('N', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+              Icon(Icons.navigation, size: 20, color: AppColors.goldLight),
+              Text('N', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.paper)),
             ]),
           ),
         ),

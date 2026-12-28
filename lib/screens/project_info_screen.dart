@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_settings.dart';
 import '../models.dart';
 
 class ProjectInfoScreen extends StatefulWidget {
@@ -38,6 +39,7 @@ class _ProjectInfoScreenState extends State<ProjectInfoScreen> {
       ..paper = _paper
       ..unit = _unit;
     p.updated = DateTime.now();
+    AppSettings.instance.rememberEngineer(p.engineer);
     Navigator.pop(context, true);
   }
 

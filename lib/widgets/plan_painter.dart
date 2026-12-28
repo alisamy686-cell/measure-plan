@@ -1,7 +1,10 @@
 import 'dart:math' as math;
+import 'dart:ui' show FontVariation;
 
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_colors.dart';
+import '../core/theme/app_typography.dart';
 import '../drawing.dart';
 import '../models.dart';
 
@@ -15,6 +18,7 @@ class PlanPainter extends CustomPainter {
   final RoomGeom? numbered;
   final int? highlightWall;
   final Stroke? liveStroke; // stroke being drawn right now
+  final bool thumbnail; // project cards: no dimensions, simple strokes
 
   PlanPainter({
     required this.drawing,
@@ -25,6 +29,7 @@ class PlanPainter extends CustomPainter {
     this.numbered,
     this.highlightWall,
     this.liveStroke,
+    this.thumbnail = false,
   });
 
   static double textCm(TextSize s) => switch (s) {
@@ -43,19 +48,19 @@ class PlanPainter extends CustomPainter {
     final scale = view.getMaxScaleOnAxis();
     final hair = 1.2 / scale; // ~1.2 px regardless of zoom
 
-    final roomFill = Paint()..color = const Color(0xFFF3F6FA);
-    final wallFill = Paint()..color = const Color(0xFF263238);
-    final mask = Paint()..color = Colors.white;
+    final roomFill = Paint()..color = AppColors.roomFill;
+    final wallFill = Paint()..color = AppColors.wallFill;
+    final mask = Paint()..color = AppColors.canvas;
     final line = Paint()
-      ..color = const Color(0xFF263238)
+      ..color = AppColors.ink
       ..style = PaintingStyle.stroke
       ..strokeWidth = hair;
     final door = Paint()
-      ..color = const Color(0xFF1565C0)
+      ..color = AppColors.ink
       ..style = PaintingStyle.stroke
       ..strokeWidth = hair;
     final sketch = Paint()
-      ..color = const Color(0xFFE65100)
+      ..color = AppColors.warnCanvas
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3 / scale
       ..strokeCap = StrokeCap.round;
@@ -76,6 +81,7 @@ class PlanPainter extends CustomPainter {
           canvas.drawPath(path, paint);
         case PLine(:final layer, :final a, :final b):
           if (layer == Layer.walls) break; // DXF only
+          if (thumbnail && layer == Layer.dims) break;
           canvas.drawLine(a, b,
               layer == Layer.sketch ? sketch : (layer == Layer.doors ? door : line));
         case PArc(:final c, :final r, :final start, :final sweep):
@@ -86,8 +92,9 @@ class PlanPainter extends CustomPainter {
         case PNote n:
           paintNote(canvas, n, scale);
         case PText(:final p, :final text, :final angle, :final size, :final bold, :final layer):
+          if (thumbnail) break;
           _text(canvas, p, text, angle, textCm(size), bold,
-              layer == Layer.dims ? const Color(0xFF455A64) : Colors.black);
+              layer == Layer.dims ? AppColors.inkSecondary : AppColors.ink);
       }
     }
 
@@ -97,18 +104,27 @@ class PlanPainter extends CustomPainter {
 
     if (openPath != null && openPath!.length > 1) {
       canvas.drawCircle(openPath!.first, 7 / scale,
-          Paint()..color = const Color(0xFF2E7D32)); // start = green
+          Paint()..color = AppColors.okCanvas); // start = green
       canvas.drawCircle(openPath!.last, 7 / scale,
-          Paint()..color = const Color(0xFFE53935)); // end = red
+          Paint()..color = AppColors.issue); // end = red
     }
 
     if (selected != null) {
-      final sel = Paint()
-        ..color = const Color(0xFF1E88E5)
+      final halo = Paint()
+        ..color = AppColors.gold.withValues(alpha: 0.25)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3 / scale;
+        ..strokeWidth = 9 / scale
+        ..strokeJoin = StrokeJoin.round;
+      final sel = Paint()
+        ..color = AppColors.selection
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5 / scale
+        ..strokeJoin = StrokeJoin.round;
       final pts = selected!.closed ? selected!.outer : selected!.path;
-      if (pts.length > 1) canvas.drawPath(_poly(pts), sel);
+      if (pts.length > 1) {
+        canvas.drawPath(_poly(pts), halo);
+        canvas.drawPath(_poly(pts), sel);
+      }
     }
 
     final g = numbered;
@@ -130,14 +146,15 @@ class PlanPainter extends CustomPainter {
               a,
               b,
               Paint()
-                ..color = const Color(0xAAFFC107)
+                ..color = AppColors.gold.withValues(alpha: 0.55)
                 ..strokeWidth = 10 / scale
                 ..strokeCap = StrokeCap.round);
         }
         final c = mid + nOut * ((g.closed ? g.thick[i] : 0) + 24 / scale);
         canvas.drawCircle(
-            c, 11 / scale, Paint()..color = const Color(0xFF1E88E5));
-        _text(canvas, c, 'W${i + 1}', 0, 9 / scale, true, Colors.white);
+            c, 11 / scale, Paint()..color = highlightWall == i ? AppColors.gold : AppColors.goldDark);
+        _text(canvas, c, 'W${i + 1}', 0, 9 / scale, true,
+            highlightWall == i ? AppColors.black : AppColors.paper);
       }
     }
     canvas.restore();
@@ -161,37 +178,41 @@ class PlanPainter extends CustomPainter {
     canvas.drawPath(path, paint);
   }
 
-  void paintNote(Canvas canvas, PNote n, double scale) {
-    final rtl = isRtl(n.text);
+  /// Laid-out text, reused across frames (TECHNICAL_AUDIT R2/R3).
+  static final Map<String, TextPainter> _cache = {};
+
+  static TextPainter _layout(String text, double size, FontWeight weight, Color color) {
+    final key = '$text|$size|${weight.value}|${color.toARGB32()}';
+    final hit = _cache.remove(key);
+    if (hit != null) return _cache[key] = hit; // move to newest
     final tp = TextPainter(
       text: TextSpan(
-          text: n.text,
-          style: TextStyle(fontSize: n.size, color: Color(n.color), fontWeight: FontWeight.w600)),
-      textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+        text: text,
+        style: TextStyle(
+          fontFamily: AppFonts.ui,
+          fontFamilyFallback: AppFonts.fallback,
+          fontSize: size,
+          color: color,
+          fontWeight: weight,
+          fontVariations: [FontVariation('wght', weight.value.toDouble())],
+        ),
+      ),
+      textDirection: isRtl(text) ? TextDirection.rtl : TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, n.p);
+    if (_cache.length >= 600) _cache.remove(_cache.keys.first);
+    return _cache[key] = tp;
+  }
+
+  void paintNote(Canvas canvas, PNote n, double scale) {
+    _layout(n.text, n.size, FontWeight.w600, Color(n.color)).paint(canvas, n.p);
   }
 
   /// Size of a note on screen, in model cm (for hit testing).
-  static Size noteSize(Note n) {
-    final tp = TextPainter(
-      text: TextSpan(text: n.text, style: TextStyle(fontSize: n.size, fontWeight: FontWeight.w600)),
-      textDirection: isRtl(n.text) ? TextDirection.rtl : TextDirection.ltr,
-    )..layout();
-    return tp.size;
-  }
+  static Size noteSize(Note n) => _layout(n.text, n.size, FontWeight.w600, Color(n.color)).size;
 
   void _text(Canvas canvas, Offset p, String s, double angle, double h,
       bool bold, Color color) {
-    final tp = TextPainter(
-      text: TextSpan(
-          text: s,
-          style: TextStyle(
-              fontSize: h,
-              color: color,
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w400)),
-      textDirection: TextDirection.ltr,
-    )..layout();
+    final tp = _layout(s, h, bold ? FontWeight.w700 : FontWeight.w400, color);
     canvas.save();
     canvas.translate(p.dx, p.dy);
     if (angle != 0) canvas.rotate(angle);
@@ -210,6 +231,6 @@ Matrix4 fitMatrix(Rect r, Size size, {double pad = 24}) {
   final tx = size.width / 2 - r.center.dx * s;
   final ty = size.height / 2 - r.center.dy * s;
   return Matrix4.identity()
-    ..translate(tx, ty)
-    ..scale(s, s);
+    ..translateByDouble(tx, ty, 0, 1)
+    ..scaleByDouble(s, s, 1, 1);
 }

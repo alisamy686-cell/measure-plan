@@ -1,7 +1,7 @@
 name: measure_plan
 description: Site measurement app that turns wall-by-wall measurements into a dimensioned floor plan (PDF + DXF).
 publish_to: 'none'
-version: 1.0.1+1
+version: 1.1.0+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -24,3 +24,14 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/
+    - assets/brand/
+  fonts:
+    - family: Marcellus
+      fonts:
+        - asset: assets/fonts/Marcellus-Regular.ttf
+    - family: Jost
+      fonts:
+        - asset: assets/fonts/Jost.ttf
+    - family: Alexandria
+      fonts:
+        - asset: assets/fonts/Alexandria.ttf

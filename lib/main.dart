@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'core/app_settings.dart';
+import 'core/theme/app_theme.dart';
 import 'screens/projects_screen.dart';
 import 'storage.dart';
 
@@ -25,6 +27,7 @@ class _MeasurePlanAppState extends State<MeasurePlanApp> {
   @override
   void initState() {
     super.initState();
+    AppSettings.instance.load();
     // Finish every queued save before Android may kill the app.
     _life = AppLifecycleListener(
       onPause: Storage.flushAll,
@@ -42,17 +45,12 @@ class _MeasurePlanAppState extends State<MeasurePlanApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MeasurePlan',
+      title: 'ARCHMIX MeasurePlan',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: scaffoldMessengerKey,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF1E88E5),
-        useMaterial3: true,
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          isDense: true,
-        ),
-      ),
+      theme: AppTheme.dark(),
+      darkTheme: AppTheme.dark(),
+      themeMode: ThemeMode.dark,
       home: const ProjectsScreen(),
     );
   }

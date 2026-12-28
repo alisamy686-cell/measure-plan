@@ -25,9 +25,15 @@ PKG = "com.archmixdesign.measure_plan"
 ARCORE = "com.google.ar:core:1.45.0"
 LABEL = "MeasurePlan"
 KEY_ALIAS = "measureplan"
+GF = "https://github.com/google/fonts/raw/main/ofl"
 FONTS = {
-    "Amiri-Regular.ttf": "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf",
-    "Amiri-Bold.ttf": "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Bold.ttf",
+    # PDF Arabic (static instances)
+    "Amiri-Regular.ttf": f"{GF}/amiri/Amiri-Regular.ttf",
+    "Amiri-Bold.ttf": f"{GF}/amiri/Amiri-Bold.ttf",
+    # ARCHMIX UI fonts (DESIGN_SYSTEM.md §4); Jost and Alexandria are variable
+    "Marcellus-Regular.ttf": f"{GF}/marcellus/Marcellus-Regular.ttf",
+    "Jost.ttf": f"{GF}/jost/Jost%5Bwght%5D.ttf",
+    "Alexandria.ttf": f"{GF}/alexandria/Alexandria%5Bwght%5D.ttf",
 }
 
 
@@ -158,6 +164,44 @@ def patch():
     m = re.sub(r'android:label="[^"]*"', f'android:label="{LABEL}"', m, count=1)
     man.write_text(m)
     print("patched AndroidManifest.xml")
+
+    # 4. ARCHMIX launcher icon + splash
+    res = APP / "src" / "main" / "res"
+    brand = ROOT / "assets" / "brand" / "android" / "res"
+    if brand.exists():
+        shutil.copytree(brand, res, dirs_exist_ok=True)
+        (res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
+        (res / "mipmap-anydpi-v26" / "ic_launcher.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <background android:drawable="@color/archmix_black"/>\n'
+            '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+            '</adaptive-icon>\n')
+        (res / "values").mkdir(parents=True, exist_ok=True)
+        (res / "values" / "archmix_colors.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <color name="archmix_black">#121212</color>\n</resources>\n')
+        splash = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <item android:drawable="@color/archmix_black" />\n'
+            '    <item><bitmap android:gravity="center" android:src="@mipmap/ic_launcher_foreground" /></item>\n'
+            '</layer-list>\n')
+        for d in ("drawable", "drawable-v21"):
+            (res / d).mkdir(parents=True, exist_ok=True)
+            (res / d / "launch_background.xml").write_text(splash)
+        (res / "values-v31").mkdir(parents=True, exist_ok=True)
+        (res / "values-v31" / "styles.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">\n'
+            '        <item name="android:windowSplashScreenBackground">@color/archmix_black</item>\n'
+            '        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>\n'
+            '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+            '    </style>\n'
+            '    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">\n'
+            '        <item name="android:windowBackground">@color/archmix_black</item>\n'
+            '    </style>\n</resources>\n')
+        print("installed ARCHMIX icon and splash")
 
 
 if __name__ == "__main__":

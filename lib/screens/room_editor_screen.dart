@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ar.dart';
+import '../core/app_settings.dart';
+import '../core/theme/app_colors.dart';
+import '../core/theme/app_typography.dart';
 import '../drawing.dart';
 import '../models.dart';
 import '../storage.dart';
@@ -187,7 +190,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
               title: const Text('Insert wall before'),
               onTap: () => Navigator.pop(c, 'insert')),
           ListTile(
-              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              leading: const Icon(Icons.delete_outline, color: AppColors.error),
               title: const Text('Delete wall'),
               onTap: () => Navigator.pop(c, 'del')),
         ]),
@@ -274,9 +277,16 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
     final drawing = buildDrawing(prev, overallDims: false);
     final n = r.walls.length;
 
-    MaterialColor misColor = Colors.green;
-    if (g.misclosure > 2) misColor = Colors.orange;
-    if (g.misclosure > 5) misColor = Colors.red;
+    var misColor = AppColors.success;
+    if (g.misclosure > 2) misColor = AppColors.warning;
+    if (g.misclosure > 5) misColor = AppColors.error;
+    final pro = AppSettings.instance.isPro;
+    final gap = g.misclosure.toStringAsFixed(1);
+    final closureText = pro
+        ? 'Misclosure $gap cm${r.adjustClosure ? ' (compass rule)' : ''}'
+        : g.misclosure <= 0.5
+            ? 'The room closes ✓'
+            : "The room doesn't close – $gap cm gap at the end";
 
     return Scaffold(
       appBar: AppBar(
@@ -294,7 +304,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
           child: LayoutBuilder(builder: (c, cons) {
             final b = drawing.bounds.inflate(40);
             return Container(
-              color: const Color(0xFFFAFAFA),
+              color: AppColors.canvas,
               child: CustomPaint(
                 size: cons.biggest,
                 painter: PlanPainter(
@@ -310,18 +320,17 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
           }),
         ),
         Material(
-          color: n < 3 ? Colors.blueGrey.shade50 : misColor.withValues(alpha: 0.12),
+          color: n < 3 ? AppColors.surface1 : misColor.withValues(alpha: 0.14),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
             child: Row(children: [
               Expanded(
                 child: n < 3
-                    ? const Text('Walk around the room and enter each wall. '
-                        'Green dot = start, red dot = where you are.')
+                    ? Text('Walk around the room and enter each wall. '
+                        'Green dot = start, red dot = where you are.', style: AppText.caption)
                     : Text(
-                        'Closing error: ${g.misclosure.toStringAsFixed(1)} cm'
-                        '${g.closed ? '   ·   Area ${g.area.toStringAsFixed(2)} m²' : ''}',
-                        style: TextStyle(color: misColor.shade900, fontWeight: FontWeight.w600)),
+                        '$closureText${g.closed ? '   ·   ${g.area.toStringAsFixed(2)} m²' : ''}',
+                        style: AppText.bodyStrong.copyWith(color: misColor)),
               ),
               if (n >= 2)
                 TextButton(onPressed: _autoClose, child: const Text('Auto-close')),
@@ -378,7 +387,9 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text('Distribute closing error over all walls'),
+                  title: Text(pro
+                      ? 'Distribute closing error over all walls'
+                      : 'Spread the small difference over all walls'),
                   value: r.adjustClosure,
                   onChanged: (v) {
                     r.adjustClosure = v;

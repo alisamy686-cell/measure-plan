@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../ar.dart';
+import '../core/theme/app_colors.dart';
 import '../drawing.dart';
 import '../models.dart';
 import '../widgets/plan_painter.dart';
@@ -145,7 +146,7 @@ class _OpeningEditorScreenState extends State<OpeningEditorScreen> {
           height: 220,
           child: LayoutBuilder(
             builder: (c, cons) => Container(
-              color: const Color(0xFFFAFAFA),
+              color: AppColors.canvas,
               child: CustomPaint(
                 size: cons.biggest,
                 painter: PlanPainter(
@@ -223,7 +224,7 @@ class _OpeningEditorScreenState extends State<OpeningEditorScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('Opening does not fit on this wall (wall = ${_f(len)} cm).',
-                    style: const TextStyle(color: Colors.red)),
+                    style: const TextStyle(color: AppColors.error)),
               ),
             const SizedBox(height: 12),
             Row(children: [

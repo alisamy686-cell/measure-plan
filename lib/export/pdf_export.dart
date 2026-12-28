@@ -122,7 +122,7 @@ Future<Uint8List> buildPdf(Project p) async {
           ..saveContext()
           ..setFillColor(prim.layer == Layer.dims ? PdfColors.grey800 : PdfColors.black)
           ..setTransform(Matrix4.identity()
-            ..translate(q.x, q.y)
+            ..translateByDouble(q.x, q.y, 0, 1)
             ..rotateZ(-prim.angle))
           ..drawString(f, size, prim.text, -w / 2, -size * 0.35)
           ..restoreContext();
@@ -133,7 +133,9 @@ Future<Uint8List> buildPdf(Project p) async {
     _scaleBar(c, PdfPoint(14, 16), scale, k, font);
   }
 
-  final title = _titleBlock(p, scale);
+  final logo = pw.MemoryImage(
+      (await rootBundle.load('assets/brand/logo_horizontal_black.png')).buffer.asUint8List());
+  final title = _titleBlock(p, scale, logo);
 
   // Room names / areas and user notes are laid out as widgets so Arabic text is shaped.
   final overlays = <pw.Widget>[];
@@ -342,7 +344,7 @@ void _north(PdfGraphics c, PdfPoint at, double deg, PdfFont bold) {
   c
     ..saveContext()
     ..setTransform(Matrix4.identity()
-      ..translate(at.x, at.y)
+      ..translateByDouble(at.x, at.y, 0, 1)
       ..rotateZ(-deg * math.pi / 180))
     ..setStrokeColor(PdfColors.black)
     ..setLineWidth(0.6)
@@ -387,7 +389,7 @@ void _scaleBar(PdfGraphics c, PdfPoint at, int scale, double k, PdfFont font) {
   c.drawString(font, 6, 'm   Scale 1:$scale', at.x + metres / step * segW + 6, at.y);
 }
 
-pw.Widget _titleBlock(Project p, int scale) {
+pw.Widget _titleBlock(Project p, int scale, pw.ImageProvider logo) {
   pw.Widget cell(String label, String value, {int flex = 1}) => pw.Expanded(
         flex: flex,
         child: pw.Container(
@@ -408,6 +410,12 @@ pw.Widget _titleBlock(Project p, int scale) {
         ),
       );
   return pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+    pw.Container(
+      width: 150,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey700, width: 0.6)),
+      child: pw.Center(child: pw.Image(logo, fit: pw.BoxFit.contain)),
+    ),
     cell('Project', p.name, flex: 3),
     cell('Client', p.client, flex: 2),
     cell('Address', p.address, flex: 3),
