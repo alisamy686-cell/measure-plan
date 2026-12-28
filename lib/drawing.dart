@@ -18,6 +18,8 @@ enum Layer {
   dims,
   text,
   annot, // freehand strokes and notes drawn by the user
+  columns, // structural columns: fill (screen/PDF) + outline (DXF S-COLS)
+  centerline, // wall centre lines (DXF A-WALL-CNTR only)
 }
 
 enum TextSize { small, medium, large }
@@ -226,6 +228,13 @@ Drawing buildDrawing(Project proj,
         }
       }
 
+      // centre line (DXF reference); a shared wall is written once
+      final shares = apt.sharesOf(ri, i);
+      if (shares.every((s) => ri < s.otherRoom)) {
+        final cOff = nOut * (g.thick[i] / 2);
+        walls.add(PLine(Layer.centerline, a + cOff, b + cOff));
+      }
+
       // wall length label (measured value), inside the room
       if (profile == DrawingProfile.architectural) continue;
       final mid = (a + b) / 2 + nIn * 20;
@@ -241,6 +250,39 @@ Drawing buildDrawing(Project proj,
         bold: true));
     texts.add(PText(Layer.text, c + const Offset(0, 16),
         '${g.area.toStringAsFixed(2)} m²', 0, TextSize.medium));
+  }
+
+  // structural columns
+  final cols = <Prim>[];
+  for (final c in proj.columns) {
+    final o = c.outline();
+    cols.add(PPoly(Layer.columns, [o]));
+    for (var i = 0; i < o.length; i++) {
+      cols.add(PLine(Layer.columns, o[i], o[(i + 1) % o.length]));
+      grow(o[i]);
+    }
+  }
+
+  // manual dimensions
+  for (final d in proj.dimensions) {
+    final ab = d.b - d.a;
+    final l = ab.distance;
+    if (l < 1) continue;
+    final u = ab / l, n = Offset(-u.dy, u.dx);
+    final a2 = d.a + n * d.offset, b2 = d.b + n * d.offset;
+    dims.add(PLine(Layer.dims, a2, b2));
+    if (d.offset.abs() > 2) {
+      dims.add(PLine(Layer.dims, d.a + n * (d.offset.sign * 4), a2 + n * (d.offset.sign * 6)));
+      dims.add(PLine(Layer.dims, d.b + n * (d.offset.sign * 4), b2 + n * (d.offset.sign * 6)));
+    }
+    const tick = 8.0;
+    final tk = (u + n) * (tick / math.sqrt2);
+    dims.add(PLine(Layer.dims, a2 - tk, a2 + tk));
+    dims.add(PLine(Layer.dims, b2 - tk, b2 + tk));
+    dims.add(PText(Layer.dims, (a2 + b2) / 2 + n * -15, proj.fmtLen(l),
+        upright(math.atan2(u.dy, u.dx)), TextSize.small));
+    grow(a2);
+    grow(b2);
   }
 
   final b = box ?? const Rect.fromLTWH(0, 0, 500, 400);
@@ -298,7 +340,7 @@ Drawing buildDrawing(Project proj,
   // Wall bands first, then room floors: a thicker wall can never paint over
   // the neighbouring room (shared walls, ARCHITECTURE_PROPOSAL §4.3).
   return Drawing(
-      [...bands, ...fills, ...walls, ...masks, ...lines, ...dims, ...texts, ...annots], full);
+      [...bands, ...fills, ...walls, ...masks, ...cols, ...lines, ...dims, ...texts, ...annots], full);
 }
 
 /// One dimension chain: [at] is the line's y (horizontal) or x (vertical),

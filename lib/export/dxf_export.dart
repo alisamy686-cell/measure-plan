@@ -44,6 +44,8 @@ String buildDxf(Project p) {
     Layer.dims: ('A-ANNO-DIMS', 8),
     Layer.text: ('A-AREA-IDEN', 2),
     Layer.annot: ('A-ANNO-MARKUP', 1),
+    Layer.columns: ('S-COLS', 6),
+    Layer.centerline: ('A-WALL-CNTR', 9),
   };
 
   // header

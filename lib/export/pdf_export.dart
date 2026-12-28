@@ -84,6 +84,7 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
           Layer.roomFill => PdfColor.fromInt(0xFFF4F6F8),
           Layer.wallFill => PdfColor.fromInt(0xFF2B2B2B),
           Layer.mask => PdfColors.white,
+          Layer.columns => PdfColor.fromInt(0xFF555555),
           _ => PdfColors.black,
         };
         c.setFillColor(color);
@@ -96,7 +97,7 @@ Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.s
         }
         c.fillPath(evenOdd: true);
       } else if (prim is PLine) {
-        if (prim.layer == Layer.walls) continue;
+        if (prim.layer == Layer.walls || prim.layer == Layer.centerline) continue;
         _stroke(c, prim.layer);
         final a = map(prim.a), e = map(prim.b);
         c

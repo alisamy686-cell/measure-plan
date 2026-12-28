@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 
 import '../ar.dart';
 import '../core/app_settings.dart';
+import '../core/commands/project_commands.dart';
+import '../core/geometry/polygon_edit.dart' show LengthPolicy, lengthPolicies;
 import '../core/history.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
@@ -124,6 +126,19 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
         content: Text('Closing wall W${r.walls.length} = ${_fmt(w.length)} cm added')));
   }
 
+  /// Polygon rooms: a typed or AR length goes through the validated
+  /// command (keeps angles when it can, moves one corner otherwise).
+  void _polyLength(int i, double cm, MeasureSource src) {
+    final pols = lengthPolicies(r, i);
+    final err = ProjectCommands(p).setWallLength(r.id, i, cm,
+        pols.contains(LengthPolicy.keepAngles) ? LengthPolicy.keepAngles : LengthPolicy.moveCorner,
+        source: src);
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+    setState(() {});
+  }
+
   Future<void> _rectangle() async {
     final a = TextEditingController(), b = TextEditingController();
     final ok = await showDialog<bool>(
@@ -170,6 +185,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(title: Text('Wall W${i + 1}', style: const TextStyle(fontWeight: FontWeight.bold))),
           if (AppSettings.instance.isPro) ...[
+            if (!r.isPolygon)
             ListTile(
                 leading: const Icon(Icons.rotate_right),
                 title: const Text('Custom corner angle…'),
@@ -183,6 +199,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
                     : '${_fmt(w.thickness!)} cm'),
                 onTap: () => Navigator.pop(c, 'thick')),
           ],
+          if (!r.isPolygon) ...[
           ListTile(
               leading: const Icon(Icons.vertical_align_top),
               title: const Text('Insert wall before'),
@@ -191,6 +208,10 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
               leading: const Icon(Icons.delete_outline, color: AppColors.error),
               title: const Text('Delete wall'),
               onTap: () => Navigator.pop(c, 'del')),
+          ] else
+            const ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text('Corners are added, moved and deleted on the plan.')),
         ]),
       ),
     );
@@ -210,7 +231,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
             'Leave empty to use the project default.', w.thickness, 'cm',
             allowEmpty: true);
         if (v2 != null) {
-          w.thickness = v2 < 0 ? null : v2;
+          ProjectCommands(p).setWallThickness(r.id, i, v2 < 0 ? null : v2);
           _changed();
         }
       case 'insert':
@@ -298,10 +319,11 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
               tooltip: 'Redo',
               icon: const Icon(Icons.redo),
               onPressed: _h.canRedo ? _h.redo : null),
-          IconButton(
-              tooltip: 'Rectangle',
-              icon: const Icon(Icons.crop_square),
-              onPressed: _rectangle),
+          if (!r.isPolygon)
+            IconButton(
+                tooltip: 'Rectangle',
+                icon: const Icon(Icons.crop_square),
+                onPressed: _rectangle),
         ],
       ),
       body: Column(children: [
@@ -331,14 +353,17 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
             padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
             child: Row(children: [
               Expanded(
-                child: n < 3
+                child: r.isPolygon
+                    ? Text('Shaped on the plan${g.closed ? '   ·   ${g.area.toStringAsFixed(2)} m²' : ''}',
+                        style: AppText.bodyStrong.copyWith(color: AppColors.success))
+                    : n < 3
                     ? Text('Walk around the room and enter each wall. '
                         'Green dot = start, red dot = where you are.', style: AppText.caption)
                     : Text(
                         '$closureText${g.closed ? '   ·   ${g.area.toStringAsFixed(2)} m²' : ''}',
                         style: AppText.bodyStrong.copyWith(color: misColor)),
               ),
-              if (n >= 2)
+              if (n >= 2 && !r.isPolygon)
                 TextButton(onPressed: _autoClose, child: const Text('Auto-close')),
             ]),
           ),
@@ -385,11 +410,12 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
                     onPressed: () {
                       _name.text = s;
                       r.name = s;
+                      r.type = roomTypeFromName(s);
                       _changed();
                     },
                   ),
               ]),
-              if (n >= 3)
+              if (n >= 3 && !r.isPolygon)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
@@ -417,13 +443,20 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
                   onChanged: _changed,
                   onNext: () {
                     if (i == n - 1) {
-                      _addWall();
+                      if (r.isPolygon) {
+                        FocusScope.of(context).unfocus();
+                      } else {
+                        _addWall();
+                      }
                     } else {
                       _node(r.walls[i + 1]).requestFocus();
                     }
                   },
                   onMenu: () => _wallMenu(i),
+                  polygon: r.isPolygon,
+                  onLength: (cm, src) => _polyLength(i, cm, src),
                 ),
+              if (!r.isPolygon)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
@@ -471,6 +504,8 @@ class _WallRow extends StatefulWidget {
   final FocusNode focus;
   final bool arEnabled;
   final VoidCallback onChanged, onNext, onMenu;
+  final bool polygon;
+  final void Function(double cm, MeasureSource src)? onLength;
 
   const _WallRow({
     super.key,
@@ -482,6 +517,8 @@ class _WallRow extends StatefulWidget {
     required this.onChanged,
     required this.onNext,
     required this.onMenu,
+    this.polygon = false,
+    this.onLength,
   });
 
   @override
@@ -491,6 +528,30 @@ class _WallRow extends StatefulWidget {
 class _WallRowState extends State<_WallRow> {
   late final _c = TextEditingController(
       text: widget.wall.length > 0 ? _RoomEditorScreenState._fmt(widget.wall.length) : '');
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focus.addListener(_blur);
+  }
+
+  @override
+  void dispose() {
+    widget.focus.removeListener(_blur);
+    super.dispose();
+  }
+
+  /// Polygon rooms apply a typed length when the field is left.
+  void _blur() {
+    if (widget.focus.hasFocus || !widget.polygon) return;
+    _commitPolygon();
+  }
+
+  void _commitPolygon() {
+    final v = double.tryParse(_c.text);
+    if (v == null || v <= 0 || (v - widget.wall.length).abs() < 0.01) return;
+    widget.onLength?.call(v, MeasureSource.manuallyCorrected);
+  }
 
   @override
   void didUpdateWidget(covariant _WallRow old) {
@@ -507,10 +568,15 @@ class _WallRowState extends State<_WallRow> {
     final v = await ArMeasure.measure();
     if (v == null || !mounted) return;
     final rounded = (v * 2).roundToDouble() / 2; // 0.5 cm
+    _c.text = _RoomEditorScreenState._fmt(rounded);
+    if (widget.polygon) {
+      widget.onLength?.call(rounded, MeasureSource.arMeasured);
+      return;
+    }
     widget.wall
       ..length = rounded
-      ..sketched = false;
-    _c.text = _RoomEditorScreenState._fmt(rounded);
+      ..sketched = false
+      ..recordMeasurement(rounded, MeasureSource.arMeasured);
     widget.onChanged();
   }
 
@@ -543,11 +609,15 @@ class _WallRowState extends State<_WallRow> {
               helperStyle: w.sketched ? const TextStyle(color: AppColors.info) : null,
             ),
             onChanged: (v) {
+              if (widget.polygon) return; // applied on submit / leaving the field
               w.length = double.tryParse(v) ?? 0;
               w.sketched = false;
               widget.onChanged();
             },
-            onSubmitted: (_) => widget.onNext(),
+            onSubmitted: (_) {
+              if (widget.polygon) _commitPolygon();
+              widget.onNext();
+            },
           ),
         ),
         if (widget.arEnabled)
@@ -562,10 +632,12 @@ class _WallRowState extends State<_WallRow> {
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size(84, 44),
                 padding: const EdgeInsets.symmetric(horizontal: 8)),
-            onPressed: () {
-              w.turn = isR ? -90 : 90;
-              widget.onChanged();
-            },
+            onPressed: widget.polygon
+                ? null
+                : () {
+                    w.turn = isR ? -90 : 90;
+                    widget.onChanged();
+                  },
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(isL ? Icons.turn_left : Icons.turn_right, size: 18),
               const SizedBox(width: 4),

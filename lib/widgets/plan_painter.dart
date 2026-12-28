@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../drawing.dart';
+import '../features/editor/editor_core.dart';
 import '../models.dart';
 
 /// Paints a [Drawing] on screen. [view] maps model cm -> screen px.
@@ -21,6 +22,7 @@ class PlanPainter extends CustomPainter {
   final bool thumbnail; // project cards: no dimensions, simple strokes
   final List<Offset> markers; // issue markers (screen only)
   final bool grid; // 10 cm / 1 m drafting grid (screen only)
+  final EditorOverlay? overlay; // editor handles (screen only)
 
   PlanPainter({
     required this.drawing,
@@ -34,6 +36,7 @@ class PlanPainter extends CustomPainter {
     this.thumbnail = false,
     this.markers = const [],
     this.grid = false,
+    this.overlay,
   });
 
   static double textCm(TextSize s) => switch (s) {
@@ -70,6 +73,24 @@ class PlanPainter extends CustomPainter {
       ..strokeWidth = 3 / scale
       ..strokeCap = StrokeCap.round;
 
+    // dimension labels that would overlap an earlier one are hidden
+    // (zoomed out); they come back when there is room
+    final dimBoxes = <Rect>[];
+    bool dimFits(Offset c, String text, double angle, double h) {
+      if (thumbnail) return false;
+      final tp = _layout(text, h, FontWeight.w400, AppColors.inkSecondary);
+      final vertical = (angle.abs() - math.pi / 2).abs() < 0.3;
+      final w = (vertical ? tp.height : tp.width) * scale, hh = (vertical ? tp.width : tp.height) * scale;
+      final sc = MatrixUtils.transformPoint(view, c);
+      final r = Rect.fromCenter(center: sc, width: w + 4, height: hh + 2);
+      if (hh < 5) return false; // unreadably small
+      for (final b in dimBoxes) {
+        if (b.overlaps(r)) return false;
+      }
+      dimBoxes.add(r);
+      return true;
+    }
+
     for (final p in drawing.prims) {
       switch (p) {
         case PPoly(:final layer, :final rings):
@@ -81,11 +102,12 @@ class PlanPainter extends CustomPainter {
             Layer.roomFill => roomFill,
             Layer.wallFill => wallFill,
             Layer.mask => mask,
+            Layer.columns => Paint()..color = AppColors.inkSecondary,
             _ => line,
           };
           canvas.drawPath(path, paint);
         case PLine(:final layer, :final a, :final b):
-          if (layer == Layer.walls) break; // DXF only
+          if (layer == Layer.walls || layer == Layer.centerline) break; // DXF only
           if (thumbnail && layer == Layer.dims) break;
           canvas.drawLine(a, b,
               layer == Layer.sketch ? sketch : (layer == Layer.doors ? door : line));
@@ -98,6 +120,7 @@ class PlanPainter extends CustomPainter {
           paintNote(canvas, n, scale);
         case PText(:final p, :final text, :final angle, :final size, :final bold, :final layer):
           if (thumbnail) break;
+          if (layer == Layer.dims && !dimFits(p, text, angle, textCm(size))) break;
           _text(canvas, p, text, angle, textCm(size), bold,
               layer == Layer.dims ? AppColors.inkSecondary : AppColors.ink);
       }
@@ -144,6 +167,8 @@ class PlanPainter extends CustomPainter {
       }
     }
 
+    if (overlay != null) _overlay(canvas, overlay!, scale);
+
     final g = numbered;
     if (showWallNumbers && g != null) {
       final pts = g.closed ? [...g.inner, g.inner.first] : g.path;
@@ -175,6 +200,126 @@ class PlanPainter extends CustomPainter {
       }
     }
     canvas.restore();
+  }
+
+  void _dashed(Canvas canvas, Offset a, Offset b, Paint paint, double dash) {
+    final d = b - a;
+    final l = d.distance;
+    if (l == 0) return;
+    final u = d / l;
+    for (var s = 0.0; s < l; s += dash * 2) {
+      canvas.drawLine(a + u * s, a + u * math.min(s + dash, l), paint);
+    }
+  }
+
+  void _overlay(Canvas canvas, EditorOverlay o, double scale) {
+    final px = 1 / scale;
+    final gold = Paint()
+      ..color = AppColors.gold
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5 * px
+      ..strokeCap = StrokeCap.round;
+    final goldFill = Paint()..color = AppColors.gold;
+    final paperFill = Paint()..color = AppColors.paper;
+    final dark = Paint()
+      ..color = AppColors.black
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 * px;
+
+    for (final m in o.multi) {
+      canvas.drawPath(
+          _poly(m),
+          Paint()
+            ..color = AppColors.gold.withValues(alpha: 0.18)
+            ..style = PaintingStyle.fill);
+      canvas.drawPath(_poly(m), gold);
+    }
+    for (final (a, b) in o.suggestions) {
+      _dashed(
+          canvas,
+          a,
+          b,
+          Paint()
+            ..color = AppColors.goldDark
+            ..strokeWidth = 3 * px
+            ..strokeCap = StrokeCap.round,
+          8 * px);
+      final c = (a + b) / 2;
+      canvas.drawCircle(c, 11 * px, goldFill);
+      _text(canvas, c, '?', 0, 14 * px, true, AppColors.black);
+    }
+    if (o.wall case (final a, final b)) {
+      canvas.drawLine(
+          a,
+          b,
+          Paint()
+            ..color = AppColors.gold.withValues(alpha: 0.55)
+            ..strokeWidth = 10 * px
+            ..strokeCap = StrokeCap.round);
+    }
+    if (o.opening case final q?) {
+      canvas.drawPath(_poly(q), Paint()..color = AppColors.gold.withValues(alpha: 0.35));
+      canvas.drawPath(_poly(q), gold);
+    }
+    if (o.column case final q?) {
+      canvas.drawPath(_poly(q), gold..strokeWidth = 3 * px);
+    }
+    if (o.dimension case (final a, final b)) {
+      canvas.drawLine(a, b, gold..strokeWidth = 4 * px);
+    }
+    for (var k = 0; k < o.corners.length; k++) {
+      final c = o.corners[k];
+      final on = k == o.activeCorner;
+      canvas.drawCircle(c, (on ? 11 : 8) * px, on ? goldFill : paperFill);
+      canvas.drawCircle(c, (on ? 11 : 8) * px, on ? dark : (gold..strokeWidth = 2.5 * px));
+    }
+    if (o.plus case final c?) {
+      canvas.drawCircle(c, 13 * px, goldFill);
+      _text(canvas, c, '+', 0, 20 * px, true, AppColors.black);
+    }
+
+    // point-by-point room in progress
+    if (o.draft.isNotEmpty || o.cursor != null) {
+      final line = Paint()
+        ..color = AppColors.goldDark
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3 * px
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round;
+      final pts = [...o.draft, if (o.cursor != null) o.cursor!];
+      if (pts.length > 1) {
+        final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+        for (final q in pts.skip(1)) {
+          path.lineTo(q.dx, q.dy);
+        }
+        canvas.drawPath(path, line);
+      }
+      final guide = Paint()
+        ..color = AppColors.infoCanvas
+        ..strokeWidth = 1.2 * px;
+      for (final (a, b) in o.guides) {
+        _dashed(canvas, a, b, guide, 5 * px);
+      }
+      for (var k = 0; k < o.draft.length; k++) {
+        final first = k == 0;
+        final r = (first && o.closeHint ? 14 : 6) * px;
+        canvas.drawCircle(o.draft[k], r, first ? goldFill : paperFill);
+        canvas.drawCircle(o.draft[k], r, dark);
+      }
+      if (o.cursor case final c?) {
+        canvas.drawCircle(c, 5 * px, Paint()..color = AppColors.infoCanvas);
+        if (o.cursorLabel case final t? when t.isNotEmpty) {
+          final tp = _layout(t, 13 * px, FontWeight.w700, AppColors.paper);
+          final at = c + Offset(0, -26 * px);
+          canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                  Rect.fromCenter(center: at, width: tp.width + 12 * px, height: tp.height + 6 * px),
+                  Radius.circular(6 * px)),
+              Paint()..color = AppColors.black.withValues(alpha: 0.85));
+          _text(canvas, at, t, 0, 13 * px, true, AppColors.paper);
+        }
+      }
+    }
   }
 
   void _grid(Canvas canvas, Size size, double scale) {

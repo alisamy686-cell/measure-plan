@@ -8,7 +8,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/app_settings.dart';
+import '../core/commands/project_commands.dart';
 import '../core/geometry/apartment_geometry.dart';
+import '../core/geometry/polygon_edit.dart' as pe;
+import '../core/geometry/polygon_utils.dart' show signedArea2;
+import '../core/geometry/sketch_recognizer.dart';
 import '../core/geometry/snapping_engine.dart';
 import '../core/history.dart';
 import '../core/theme/app_colors.dart';
@@ -16,6 +20,8 @@ import '../core/theme/app_typography.dart';
 import '../drawing.dart';
 import '../export/dxf_export.dart';
 import '../features/room_builder/guided_walls_screen.dart';
+import '../features/editor/dimension_editor.dart';
+import '../features/editor/editor_core.dart';
 import '../features/room_builder/new_room_screen.dart';
 import '../models.dart';
 import '../storage.dart';
@@ -26,7 +32,7 @@ import 'pdf_preview_screen.dart';
 import 'project_info_screen.dart';
 import 'room_editor_screen.dart';
 
-enum Tool { move, pen, text, eraser }
+enum Tool { move, room, dimension, pen, text, eraser }
 
 const _palette = AppColors.markup;
 
@@ -44,8 +50,29 @@ class _PlanScreenState extends State<PlanScreen> {
   Offset _t = Offset.zero;
   bool _fitted = false;
   Size _size = Size.zero;
-  Room? _sel;
+  final EditorSelection _es = EditorSelection();
+  Room? get _sel => _es.room;
+  set _sel(Room? r) => _es.selectRoom(r);
   bool _snap = true;
+  bool _editingDim = false;
+  String? _hint; // short message over the plan (drag refused, snap kind)
+
+  // live drags
+  int? _dragCorner;
+  Opening? _dragOpening;
+  StructColumn? _dragColumn;
+
+  // room / dimension tools
+  final List<Offset> _draft = [];
+  PointSnap? _cursor;
+  bool _cursorDrag = false;
+  bool _freehand = false;
+  bool _snapPts = true;
+  bool? _straighten; // null = mode default (on in Simple, off in Pro)
+  Offset? _dimA;
+
+  ProjectCommands get _cmd => ProjectCommands(p);
+  double get _tol => 24 / _s;
 
   // gesture state
   double _s0 = 1;
@@ -88,14 +115,23 @@ class _PlanScreenState extends State<PlanScreen> {
 
   void _undo() {
     _h.undo();
-    if (_sel != null && !p.rooms.contains(_sel)) _sel = null;
+    _es.prune(p);
+    _editingDim = false;
     setState(() {});
   }
 
   void _redo() {
     _h.redo();
-    if (_sel != null && !p.rooms.contains(_sel)) _sel = null;
+    _es.prune(p);
+    _editingDim = false;
     setState(() {});
+  }
+
+  void _toast(String m) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(m)));
   }
 
   void _fit() {
@@ -112,25 +148,92 @@ class _PlanScreenState extends State<PlanScreen> {
 
 
   // ---------------------------------------------------------------- gestures
+  Hit? _hitAt(Offset w) => hitTest(p, ApartmentGeometry.of(p), w, _tol, _s, _es);
+
+  PointSnap _snapAt(Offset screen, {Room? except, int? exceptCorner}) {
+    final w = _toWorld(screen);
+    if (!_snapPts && _tool != Tool.move) return PointSnap(w, SnapKind.none);
+    if (_tool == Tool.move && !_snap) return PointSnap(w, SnapKind.none);
+    final t = snapTargets(ApartmentGeometry.of(p), except: except);
+    final ends = [...t.endpoints, ..._draft];
+    if (except != null && exceptCorner != null) {
+      final g = RoomGeom.of(except, p);
+      for (var k = 0; k < g.inner.length; k++) {
+        if (k != exceptCorner) ends.add(g.inner[k]);
+      }
+    }
+    final prev = _tool == Tool.room && _draft.isNotEmpty
+        ? _draft.last
+        : _tool == Tool.dimension
+            ? _dimA
+            : null;
+    return snapPoint(w,
+        endpoints: ends, midpoints: t.midpoints, previous: prev, tol: 16 / _s, grid: 1);
+  }
+
+  String _cursorText(PointSnap c) {
+    final prev = _tool == Tool.room && _draft.isNotEmpty ? _draft.last : (_tool == Tool.dimension ? _dimA : null);
+    final parts = <String>[];
+    if (prev != null) parts.add(p.fmtLen((c.p - prev).distance));
+    if (c.label.isNotEmpty && c.kind != SnapKind.grid) parts.add(c.label);
+    return parts.join(' · ');
+  }
+
   void _onStart(ScaleStartDetails d) {
     _s0 = _s;
     _t0 = _t;
     _f0 = d.localFocalPoint;
     _drag = null;
     _dragNote = null;
-    if (d.pointerCount == 1 && _tool == Tool.move) {
-      final n = _noteAt(_toWorld(d.localFocalPoint));
-      if (n != null) {
-        _dragNote = n;
-        _drag0 = n.p;
+    _dragCorner = null;
+    _dragOpening = null;
+    _dragColumn = null;
+    _cursorDrag = false;
+    if (d.pointerCount != 1) return;
+    if ((_tool == Tool.room && !_freehand) || _tool == Tool.dimension) {
+      _cursorDrag = true;
+      setState(() => _cursor = _snapAt(d.localFocalPoint));
+      return;
+    }
+    if (_tool != Tool.move) return;
+    final w = _toWorld(d.localFocalPoint);
+    final n = _noteAt(w);
+    if (n != null) {
+      _dragNote = n;
+      _drag0 = n.p;
+      return;
+    }
+    final hit = _hitAt(w);
+    final r = _sel;
+    if (hit != null && r != null && hit.room == r && !r.locked) {
+      if (hit.kind == HitKind.corner) {
+        _dragCorner = hit.index;
+        _es
+          ..corner = hit.index
+          ..wall = null
+          ..opening = null;
+        HapticFeedback.selectionClick();
+        return;
+      }
+      if (hit.kind == HitKind.opening) {
+        _dragOpening = hit.opening;
+        _es
+          ..opening = hit.opening
+          ..wall = hit.index
+          ..corner = null;
         return;
       }
     }
-    if (d.pointerCount == 1 && _sel != null && _tool == Tool.move && !_sel!.locked) {
-      final g = RoomGeom.of(_sel!, p);
-      if (g.contains(_toWorld(d.localFocalPoint))) {
-        _drag = _sel;
-        _drag0 = Offset(_sel!.x, _sel!.y);
+    if (hit?.kind == HitKind.column && identical(hit!.column, _es.column)) {
+      _dragColumn = hit.column;
+      _drag0 = Offset(hit.column!.x, hit.column!.y);
+      return;
+    }
+    if (r != null && !r.locked) {
+      final g = RoomGeom.of(r, p);
+      if (g.contains(w)) {
+        _drag = r;
+        _drag0 = Offset(r.x, r.y);
       }
     }
   }
@@ -138,8 +241,28 @@ class _PlanScreenState extends State<PlanScreen> {
   void _onUpdate(ScaleUpdateDetails d) {
     if (_drawPointer != null) return;
     if (d.pointerCount == 1 && _tool == Tool.eraser) return;
+    if (_cursorDrag && d.pointerCount == 1) {
+      setState(() => _cursor = _snapAt(d.localFocalPoint));
+      return;
+    }
+    if (_cursorDrag && d.pointerCount > 1) {
+      _cursorDrag = false;
+      _cursor = null;
+    }
     setState(() {
-      if (_dragNote != null) {
+      if (_dragCorner != null) {
+        final r = _sel!;
+        final sp = _snapAt(d.localFocalPoint, except: r, exceptCorner: _dragCorner);
+        final res = pe.moveVertex(r, _dragCorner!, RoomGeom.toLocal(r, sp.p));
+        _hint = res.ok ? (sp.kind == SnapKind.none || sp.kind == SnapKind.grid ? null : sp.label) : res.reason;
+      } else if (_dragOpening != null) {
+        _moveOpening(_sel!, _dragOpening!, _toWorld(d.localFocalPoint));
+      } else if (_dragColumn != null) {
+        final delta = (d.localFocalPoint - _f0) / _s;
+        _dragColumn!
+          ..x = (_drag0.dx + delta.dx).roundToDouble()
+          ..y = (_drag0.dy + delta.dy).roundToDouble();
+      } else if (_dragNote != null) {
         _dragNote!.p = _drag0 + (d.localFocalPoint - _f0) / _s;
       } else if (_drag != null) {
         final delta = (d.localFocalPoint - _f0) / _s;
@@ -155,18 +278,177 @@ class _PlanScreenState extends State<PlanScreen> {
     });
   }
 
+  /// Slides an opening along its wall, or onto the nearest wall it fits.
+  void _moveOpening(Room r, Opening o, Offset w) {
+    final g = RoomGeom.of(r, p);
+    if (!g.closed) return;
+    var best = o.wall;
+    var bestD = double.infinity;
+    for (var i = 0; i < g.inner.length; i++) {
+      if (g.edgeLen(i) < o.width) continue;
+      final dd = segDist(w, g.inner[i], g.inner[(i + 1) % g.inner.length]);
+      if (dd < bestD) {
+        bestD = dd;
+        best = i;
+      }
+    }
+    final a = g.inner[best], u = g.dir(best);
+    final along = (w - a).dx * u.dx + (w - a).dy * u.dy;
+    final len = g.edgeLen(best);
+    final off = (along - o.width / 2).clamp(0.0, len - o.width).roundToDouble();
+    final clash = r.openings.any((x) =>
+        !identical(x, o) && x.wall == best && off < x.offset + x.width - 0.5 && x.offset < off + o.width - 0.5);
+    if (clash) {
+      _hint = 'It would overlap another opening';
+      return;
+    }
+    _hint = null;
+    o
+      ..wall = best
+      ..offset = off.clamp(0.0, math.max(0.0, len - o.width)).toDouble();
+    _es.wall = best;
+  }
+
   void _onEnd(ScaleEndDetails d) {
+    if (_cursorDrag) {
+      _cursorDrag = false;
+      final c = _cursor;
+      if (c != null) _placePoint(c);
+      return;
+    }
+    if (_dragCorner != null) {
+      final r = _sel!;
+      _dragCorner = null;
+      _cmd.finishLive(r, 'Move corner');
+      final h = _hint;
+      _hint = null;
+      setState(() {});
+      if (h != null && !h.contains(' ')) return; // a snap label, not an error
+      if (h != null) _toast(h);
+      return;
+    }
+    if (_dragOpening != null) {
+      final o = _dragOpening!;
+      _dragOpening = null;
+      _hint = null;
+      setState(() {});
+      _done('Move ${o.label.toLowerCase()}');
+      return;
+    }
+    if (_dragColumn != null) {
+      _dragColumn = null;
+      setState(() {});
+      _done('Move column');
+      return;
+    }
     if (_dragNote != null) {
       _dragNote = null;
       _done('Move note');
       return;
     }
     if (_drag != null) {
-      if (_snap) _snapRoom(_drag!);
+      final r = _drag!;
+      if (_snap) _snapRoom(r);
       _drag = null;
       setState(() {});
       _done('Move room');
+      _checkDetached(r);
     }
+  }
+
+  /// After a room moves: offer to detach joined walls that no longer meet.
+  void _checkDetached(Room r) {
+    final ri = p.rooms.indexOf(r);
+    final broken = ApartmentGeometry.of(p)
+        .issues
+        .where((i) => i.kind == IssueKind.brokenLink && i.rooms.contains(ri));
+    if (broken.isEmpty || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('"${r.name}" was joined to a neighbour and no longer touches it.'),
+        action: SnackBarAction(
+            label: 'Detach',
+            onPressed: () => setState(() => _cmd.detachLinks(r.id))),
+      ));
+  }
+
+  void _placePoint(PointSnap c) {
+    if (_tool == Tool.dimension) {
+      if (_dimA == null) {
+        setState(() {
+          _dimA = c.p;
+          _cursor = null;
+        });
+        return;
+      }
+      final err = _cmd.addDimension(DimensionNote(a: _dimA!, b: c.p));
+      setState(() {
+        _dimA = null;
+        _cursor = null;
+      });
+      if (err != null) _toast(err);
+      return;
+    }
+    // room tool
+    if (_draft.length >= 3 && (c.p - _draft.first).distance <= _tol) {
+      _finishDraft();
+      return;
+    }
+    if (_draft.isNotEmpty && (c.p - _draft.last).distance < 1) return;
+    setState(() {
+      _draft.add(c.p);
+      _cursor = null;
+    });
+  }
+
+  void _finishDraft() {
+    if (_draft.length < 3) {
+      _toast('A room needs at least 3 corners.');
+      return;
+    }
+    final r = pe.roomFromWorldPoints(List.of(_draft),
+        name: 'Room ${p.rooms.length + 1}', source: MeasureSource.derived);
+    for (final w in r.walls) {
+      w.sketched = true; // drawn, not measured
+    }
+    final err = _cmd.addRoom(r);
+    if (err != null) {
+      _toast(err);
+      return;
+    }
+    setState(() {
+      _draft.clear();
+      _cursor = null;
+      _tool = Tool.move;
+      _es.selectRoom(r);
+    });
+    _toast('Room drawn. Tap each length to enter the measured size.');
+  }
+
+  /// Freehand outline → polygon room (straightened in Simple by default).
+  void _recognize(Stroke s) {
+    final screen = [for (final q in s.pts) q * _s + _t];
+    final straight = _straighten ?? !AppSettings.instance.isPro;
+    final res = SketchRecognizer(snapDeg: straight ? 15 : 0)
+        .recognize(screen, cmPerUnit: 1 / _s, roundCm: straight ? 5 : 1);
+    if (res == null) {
+      _toast('Could not read a closed room. Draw the outline in one stroke and end near the start.');
+      return;
+    }
+    // rebuild the outline from the walls so lengths are the rounded ones
+    final first = _toWorld(res.corners.first);
+    final c0 = res.corners[0], c1 = res.corners[1];
+    final probe = Room(walls: res.walls, x: first.dx, y: first.dy)
+      ..rotation = math.atan2(c1.dy - c0.dy, c1.dx - c0.dx) * 180 / math.pi;
+    final g = RoomGeom.of(probe, p);
+    var pts = g.closed ? g.inner : [for (final c in res.corners) _toWorld(c)];
+    if (signedArea2(pts) == 0) return;
+    pts = List.of(pts);
+    _draft
+      ..clear()
+      ..addAll(pts);
+    _finishDraft();
   }
 
   void _onTap(TapUpDetails d) {
@@ -175,20 +457,111 @@ class _PlanScreenState extends State<PlanScreen> {
       _editNote(_noteAt(w), w);
       return;
     }
+    if ((_tool == Tool.room && !_freehand) || _tool == Tool.dimension) {
+      _placePoint(_snapAt(d.localPosition));
+      return;
+    }
     if (_tool != Tool.move) return;
     final n = _noteAt(w);
     if (n != null) {
       _editNote(n, w);
       return;
     }
-    Room? hit;
-    for (final r in p.rooms.reversed) {
-      if (RoomGeom.of(r, p).contains(w)) {
-        hit = r;
-        break;
-      }
+    final hit = _hitAt(w);
+    if (_es.multi.isNotEmpty) {
+      final r = hit?.room;
+      setState(() {
+        if (r == null) {
+          _es.multi.clear();
+        } else if (!_es.multi.remove(r)) {
+          _es.multi.add(r);
+        }
+      });
+      return;
     }
-    setState(() => _sel = hit);
+    setState(() {
+      _editingDim = false;
+      switch (hit?.kind) {
+        case HitKind.corner:
+          _es
+            ..corner = hit!.index
+            ..wall = null
+            ..opening = null;
+        case HitKind.plus:
+          final r = hit!.room!;
+          final err = _cmd.addVertex(r.id, hit.index, 0.5);
+          if (err != null) {
+            _toast(err);
+          } else {
+            _es
+              ..corner = hit.index + 1
+              ..wall = null;
+            _toast('Corner added. Drag it to shape the wall.');
+          }
+        case HitKind.wallLabel:
+          final r = hit!.room!;
+          if (!identical(_sel, r)) _es.selectRoom(r);
+          _es
+            ..wall = hit.index
+            ..corner = null
+            ..opening = null;
+          _editingDim = !r.locked;
+          if (r.locked) _toast('This room is locked.');
+        case HitKind.opening:
+          final r = hit!.room!;
+          if (!identical(_sel, r)) _es.selectRoom(r);
+          _es
+            ..opening = hit.opening
+            ..wall = hit.index
+            ..corner = null;
+        case HitKind.suggestion:
+          WidgetsBinding.instance.addPostFrameCallback((_) => _suggestionSheet(hit!.suggestion!));
+        case HitKind.wall:
+          final r = hit!.room!;
+          if (!identical(_sel, r)) _es.selectRoom(r);
+          _es
+            ..wall = hit.index
+            ..corner = null
+            ..opening = null;
+        case HitKind.column:
+          _es
+            ..clear()
+            ..column = hit!.column;
+        case HitKind.dimension:
+          _es
+            ..clear()
+            ..dimension = hit!.dimension;
+        case HitKind.room:
+          if (identical(_sel, hit!.room) && (_es.wall != null || _es.corner != null || _es.opening != null)) {
+            _es
+              ..wall = null
+              ..corner = null
+              ..opening = null;
+          } else {
+            _es.selectRoom(hit.room);
+          }
+        case null:
+          _es.clear();
+      }
+    });
+  }
+
+  void _onLongPress(LongPressStartDetails d) {
+    if (_tool != Tool.move) return;
+    final hit = _hitAt(_toWorld(d.localPosition));
+    final r = hit?.room;
+    if (r == null) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      final prev = _sel;
+      _editingDim = false;
+      _es.room = null;
+      _es.wall = null;
+      _es.corner = null;
+      _es.opening = null;
+      if (prev != null) _es.multi.add(prev);
+      if (!_es.multi.remove(r)) _es.multi.add(r);
+    });
   }
 
   // ------------------------------------------------------------ annotations
@@ -238,7 +611,10 @@ class _PlanScreenState extends State<PlanScreen> {
       _drawPointer = null;
       return;
     }
-    if (_tool == Tool.pen && _penAllowed(e.kind)) {
+    if (_tool == Tool.room && _freehand) {
+      _drawPointer = e.pointer;
+      setState(() => _live = Stroke(pts: [w], color: 0xFF7A5C1E, width: 3 / _s));
+    } else if (_tool == Tool.pen && _penAllowed(e.kind)) {
       _drawPointer = e.pointer;
       setState(() => _live = Stroke(pts: [w], color: _color, width: _penW));
     } else if (_tool == Tool.eraser ||
@@ -265,6 +641,11 @@ class _PlanScreenState extends State<PlanScreen> {
     if (e.pointer != _drawPointer) return;
     _drawPointer = null;
     final s = _live;
+    if (s != null && _tool == Tool.room) {
+      setState(() => _live = null);
+      _recognize(s);
+      return;
+    }
     if (s != null) {
       setState(() {
         _live = null;
@@ -362,9 +743,13 @@ class _PlanScreenState extends State<PlanScreen> {
 
   void _setTool(Tool t) => setState(() {
         _tool = t;
-        _sel = null;
+        _es.clear();
+        _editingDim = false;
         _live = null;
         _drawPointer = null;
+        _draft.clear();
+        _cursor = null;
+        _dimA = null;
       });
 
   Widget _toolBtn(Tool t, IconData icon, String tip) {
@@ -390,8 +775,78 @@ class _PlanScreenState extends State<PlanScreen> {
     );
   }
 
+  Widget _roomToolOptions() {
+    final straight = _straighten ?? !AppSettings.instance.isPro;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: const [
+                ButtonSegment(value: false, icon: Icon(Icons.polyline, size: 18), label: Text('Points')),
+                ButtonSegment(value: true, icon: Icon(Icons.gesture, size: 18), label: Text('Freehand')),
+              ],
+              selected: {_freehand},
+              onSelectionChanged: (v) => setState(() {
+                _freehand = v.first;
+                _draft.clear();
+                _cursor = null;
+              }),
+            ),
+            const SizedBox(width: 6),
+            if (_freehand)
+              FilterChip(
+                label: const Text('Straighten'),
+                selected: straight,
+                onSelected: (v) => setState(() => _straighten = v),
+              )
+            else ...[
+              FilterChip(
+                label: const Text('Snap'),
+                selected: _snapPts,
+                onSelected: (v) => setState(() => _snapPts = v),
+              ),
+              IconButton(
+                tooltip: 'Remove last point',
+                onPressed: _draft.isEmpty ? null : () => setState(() => _draft.removeLast()),
+                icon: const Icon(Icons.backspace_outlined),
+              ),
+              TextButton(
+                onPressed: _draft.length >= 3 ? _finishDraft : null,
+                child: Text(_draft.length >= 3 ? 'Close room' : '${_draft.length} / 3 points'),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _toolOptions() {
     if (_tool == Tool.move) return const SizedBox.shrink();
+    if (_tool == Tool.room) return _roomToolOptions();
+    if (_tool == Tool.dimension) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+              child: Text(_dimA == null ? 'Tap the first point' : 'Tap the second point',
+                  style: Theme.of(context).textTheme.bodySmall),
+            ),
+            FilterChip(
+              label: const Text('Snap'),
+              selected: _snapPts,
+              onSelected: (v) => setState(() => _snapPts = v),
+            ),
+          ]),
+        ),
+      );
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -545,6 +1000,19 @@ class _PlanScreenState extends State<PlanScreen> {
         child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
           Text('Check your plan', style: AppText.h2),
           const SizedBox(height: 8),
+          for (final sw in apt.suggestions)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.join_inner, color: AppColors.goldLight),
+              title: Text(pro
+                  ? 'Possible shared wall: ${p.rooms[sw.roomA].name} W${sw.edgeA + 1} / '
+                      '${p.rooms[sw.roomB].name} W${sw.edgeB + 1} (gap ${p.fmtLen(sw.thickness)})'
+                  : '"${p.rooms[sw.roomA].name}" and "${p.rooms[sw.roomB].name}" may share a wall'),
+              onTap: () {
+                Navigator.pop(c);
+                _suggestionSheet(sw);
+              },
+            ),
           for (final i in apt.issues)
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -562,9 +1030,42 @@ class _PlanScreenState extends State<PlanScreen> {
     );
   }
 
-  void _rotate(Room r) {
-    setState(() => r.rotation = (r.rotation + 90) % 360);
-    _done('Rotate room');
+  Future<void> _rotate(Room r) async {
+    if (!AppSettings.instance.isPro) {
+      setState(() => _cmd.rotateRoom(r.id, r.rotation + 90));
+      return;
+    }
+    final c = TextEditingController(text: r.rotation.toStringAsFixed(r.rotation == r.rotation.roundToDouble() ? 0 : 1));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Rotate "${r.name}"'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: c,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            decoration: const InputDecoration(labelText: 'Angle (clockwise)', suffixText: '°'),
+          ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, children: [
+            for (final a in const [-90.0, -15.0, 15.0, 90.0])
+              ActionChip(
+                label: Text('${a > 0 ? '+' : ''}${a.toStringAsFixed(0)}°'),
+                onPressed: () => Navigator.pop(d, r.rotation + a),
+              ),
+          ]),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, double.tryParse(c.text.replaceAll(',', '.'))),
+              child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (v == null || !v.isFinite) return;
+    setState(() => _cmd.rotateRoom(r.id, v));
   }
 
   void _duplicate(Room r) {
@@ -592,10 +1093,10 @@ class _PlanScreenState extends State<PlanScreen> {
     );
     if (ok == true) {
       setState(() {
-        p.rooms.remove(r);
-        _sel = null;
+        _cmd.deleteRoom(r.id);
+        _es.clear();
+        _editingDim = false;
       });
-      _done('Delete room');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('"${r.name}" deleted'),
@@ -651,6 +1152,503 @@ class _PlanScreenState extends State<PlanScreen> {
       files: [XFile(f.path, mimeType: 'application/dxf')],
       subject: '${p.name} – DXF plan',
     ));
+  }
+
+  // ------------------------------------------------------------ editor panels
+  int _checkCount(ApartmentGeometry apt) => apt.issues.length + apt.suggestions.length;
+
+  String _selectionHint() {
+    if (_es.multi.isNotEmpty) return 'Tap rooms to add or remove them';
+    if (_es.column != null) return 'Drag the column to move it';
+    if (_es.dimension != null) return 'Manual dimension';
+    final r = _sel;
+    if (r == null) return '';
+    if (r.locked) return 'This room is locked';
+    if (_es.corner != null) return 'Drag the corner to move it';
+    if (_es.opening != null) return 'Drag it along the wall';
+    if (_es.wall != null) return 'Tap the length to change it · + adds a corner';
+    return 'Drag to move · tap a wall or a length';
+  }
+
+  EditorOverlay _overlay(ApartmentGeometry apt) {
+    final r = _sel;
+    final g = r == null ? null : RoomGeom.of(r, p);
+    final closed = g != null && g.closed;
+    final wi = _es.wall;
+    final hasWall = closed && wi != null && wi < g.inner.length;
+    final o = _es.opening;
+    final d = _es.dimension;
+    (Offset, Offset)? dim;
+    if (d != null) {
+      final ab = d.b - d.a;
+      final l = ab.distance == 0 ? 1.0 : ab.distance;
+      final n = Offset(-ab.dy, ab.dx) / l;
+      dim = (d.a + n * d.offset, d.b + n * d.offset);
+    }
+    final cursor = _cursor;
+    return EditorOverlay(
+      corners: closed && !r!.locked && _tool == Tool.move ? g.inner : const [],
+      activeCorner: _es.corner,
+      wall: hasWall ? (g.inner[wi], g.inner[(wi + 1) % g.inner.length]) : null,
+      plus: hasWall && !r!.locked && o == null ? plusHandleAt(g, wi, _s) : null,
+      opening: closed && o != null && o.wall < g.inner.length ? openingQuad(g, o) : null,
+      column: _es.column?.outline(),
+      dimension: dim,
+      multi: [
+        for (final m in _es.multi)
+          if (RoomGeom.of(m, p).closed) RoomGeom.of(m, p).outer
+      ],
+      suggestions: [for (final sw in apt.suggestions) suggestionSegment(apt, sw)],
+      draft: _tool == Tool.room ? _draft : (_dimA != null ? [_dimA!] : const []),
+      cursor: cursor?.p,
+      guides: cursor?.guides ?? const [],
+      closeHint: _tool == Tool.room &&
+          _draft.length >= 3 &&
+          cursor != null &&
+          (cursor.p - _draft.first).distance <= _tol,
+      cursorLabel: cursor == null ? null : _cursorText(cursor),
+    );
+  }
+
+  Widget _panel(String title, String? value, List<Widget> actions) => Container(
+        decoration: const BoxDecoration(
+          color: AppColors.surface1,
+          border: Border(top: BorderSide(color: AppColors.outline)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 4, 6),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.title),
+                ),
+                if (value != null)
+                  Text(value, style: AppText.numeric.copyWith(color: AppColors.goldLight)),
+                IconButton(
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() {
+                          _es.clear();
+                          _editingDim = false;
+                        })),
+              ]),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: actions),
+              ),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _bottomBar(RoomGeom? g) {
+    final pro = AppSettings.instance.isPro;
+    final r = _sel;
+    if (_editingDim && r != null && g != null && g.closed && _es.wall != null && _es.wall! < r.walls.length) {
+      return DimensionEditor(
+        key: ValueKey('${r.id}:${_es.wall}'),
+        project: p,
+        room: r,
+        wall: _es.wall!,
+        onClose: () => setState(() => _editingDim = false),
+        onError: (_) {},
+      );
+    }
+    if (_es.multi.isNotEmpty) {
+      final ids = [for (final m in _es.multi) m.id];
+      void align(String side) {
+        final err = _cmd.alignRooms(ids, side);
+        if (err != null) _toast(err);
+        setState(() {});
+      }
+
+      return _panel('${_es.multi.length} rooms selected', null, [
+        _action(Icons.align_horizontal_left, 'Left', () => align('left')),
+        _action(Icons.align_horizontal_center, 'Centre', () => align('centerX')),
+        _action(Icons.align_horizontal_right, 'Right', () => align('right')),
+        _action(Icons.align_vertical_top, 'Top', () => align('top')),
+        _action(Icons.align_vertical_center, 'Middle', () => align('centerY')),
+        _action(Icons.align_vertical_bottom, 'Bottom', () => align('bottom')),
+      ]);
+    }
+    final col = _es.column;
+    if (col != null) {
+      final size = col.shape == ColumnShape.circle
+          ? 'Ø ${p.fmtLen(col.width)}'
+          : col.shape == ColumnShape.square
+              ? '${p.fmtLen(col.width)} × ${p.fmtLen(col.width)}'
+              : '${p.fmtLen(col.width)} × ${p.fmtLen(col.depth)}';
+      return _panel('Column', size, [
+        _action(Icons.straighten, 'Size', () => _columnSize(col)),
+        _action(Icons.category_outlined, 'Shape', () {
+          setState(() => _cmd.updateColumn(col.id, (c) {
+                c.shape = ColumnShape.values[(c.shape.index + 1) % ColumnShape.values.length];
+              }, label: 'Column shape'));
+        }),
+        _action(Icons.rotate_right, pro ? 'Rotate 15°' : 'Rotate', () {
+          setState(() => _cmd.updateColumn(col.id, (c) => c.rotation = (c.rotation + (pro ? 15 : 90)) % 360,
+              label: 'Rotate column'));
+        }),
+        _action(Icons.copy, 'Duplicate', () {
+          final c = StructColumn(
+              shape: col.shape, width: col.width, depth: col.depth, x: col.x + 60, y: col.y, rotation: col.rotation);
+          if (_cmd.addColumn(c) == null) setState(() => _es.column = c);
+        }),
+        _action(Icons.delete_outline, 'Delete', () {
+          setState(() {
+            _cmd.deleteColumn(col.id);
+            _es.clear();
+          });
+        }, color: AppColors.error),
+      ]);
+    }
+    final dim = _es.dimension;
+    if (dim != null) {
+      return _panel('Dimension', p.fmtLen((dim.b - dim.a).distance), [
+        _action(Icons.swap_vert, 'Other side', () {
+          setState(() => _cmd.updateDimension(dim.id, (d) => d.offset = d.offset == 0 ? 40 : -d.offset));
+        }),
+        _action(Icons.open_in_full, 'Further', () {
+          setState(() => _cmd.updateDimension(dim.id, (d) => d.offset += d.offset >= 0 ? 20 : -20));
+        }),
+        _action(Icons.delete_outline, 'Delete', () {
+          setState(() {
+            _cmd.deleteDimension(dim.id);
+            _es.clear();
+          });
+        }, color: AppColors.error),
+      ]);
+    }
+    if (r == null || g == null) return const SizedBox.shrink();
+
+    final o = _es.opening;
+    if (o != null && g.closed) {
+      return _panel('${o.label} · W${o.wall + 1}', '${p.fmtLen(o.width)} × ${p.fmtLen(o.height)}', [
+        _action(Icons.edit_outlined, 'Edit', () => _editOpening(r, o)),
+        if (o.type == OpeningType.door) ...[
+          _action(Icons.flip, 'Hinge', () {
+            setState(() => _cmd.updateOpening(r.id, o.id, (x) => x.hingeAtStart = !x.hingeAtStart, label: 'Flip door'));
+          }),
+          _action(Icons.swap_vert, 'Swing', () {
+            setState(() => _cmd.updateOpening(r.id, o.id, (x) => x.swingIn = !x.swingIn, label: 'Door swing'));
+          }),
+        ],
+        _action(Icons.delete_outline, 'Delete', () {
+          setState(() {
+            _cmd.deleteOpening(r.id, o.id);
+            _es.opening = null;
+          });
+        }, color: AppColors.error),
+      ]);
+    }
+    final k = _es.corner;
+    if (k != null && g.closed) {
+      return _panel('Corner ${k + 1}', null, [
+        _action(Icons.delete_outline, 'Delete corner', () {
+          final err = _cmd.deleteVertex(r.id, k);
+          if (err != null) _toast(err);
+          setState(() => _es.corner = null);
+        }, color: AppColors.error),
+        _action(Icons.check, 'Done', () => setState(() => _es.corner = null)),
+      ]);
+    }
+    final wi = _es.wall;
+    if (wi != null && g.closed && wi < r.walls.length) {
+      final w = r.walls[wi];
+      return _panel('${r.name} · W${wi + 1} · ${w.sketched ? '~' : ''}${p.fmtLen(g.edgeLen(wi))}',
+          ProjectCommands.sourceLabel(w), [
+        if (!r.locked) ...[
+          _action(Icons.straighten, 'Length', () => setState(() => _editingDim = true)),
+          _action(Icons.add_circle_outline, 'Add corner', () {
+            final err = _cmd.addVertex(r.id, wi, 0.5);
+            if (err != null) {
+              _toast(err);
+            } else {
+              setState(() {
+                _es
+                  ..corner = wi + 1
+                  ..wall = null;
+              });
+            }
+          }),
+          _action(Icons.door_front_door_outlined, 'Door', () => _addOpeningOnWall(r, wi, OpeningType.door)),
+          _action(Icons.window_outlined, 'Window', () => _addOpeningOnWall(r, wi, OpeningType.window)),
+          if (pro) _action(Icons.line_weight, 'Thickness', () => _wallThickness(r, wi)),
+        ],
+        _action(Icons.edit_outlined, 'Room', () => _editRoom(r)),
+      ]);
+    }
+    final links = p.links.where((l) => l.status == LinkStatus.confirmed && (l.roomA == r.id || l.roomB == r.id));
+    return _panel(r.name, g.closed ? '${g.area.toStringAsFixed(2)} m²' : 'Not closed', [
+      if (!pro) ...[
+        _action(Icons.door_front_door_outlined, 'Door', () => _addOpening(r, OpeningType.door)),
+        _action(Icons.window_outlined, 'Window', () => _addOpening(r, OpeningType.window)),
+      ],
+      _action(Icons.edit_outlined, 'Edit', () => _editRoom(r)),
+      _action(Icons.label_outline, 'Type', () => _typeSheet(r)),
+      _action(Icons.rotate_90_degrees_cw, 'Rotate', () => _rotate(r)),
+      _action(r.locked ? Icons.lock : Icons.lock_open, r.locked ? 'Unlock' : 'Lock', () => _toggleLock(r)),
+      _action(Icons.copy, 'Duplicate', () => _duplicate(r)),
+      if (links.isNotEmpty)
+        _action(Icons.link_off, 'Detach', () => setState(() => _cmd.detachLinks(r.id))),
+      _action(Icons.delete_outline, 'Delete', () => _delete(r), color: AppColors.error),
+    ]);
+  }
+
+  Future<void> _editOpening(Room r, Opening o) async {
+    final res = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => OpeningEditorScreen(project: p, room: r, opening: o, isNew: false)));
+    if (res == 'delete') {
+      r.openings.remove(o);
+      _es.opening = null;
+    }
+    _done(res == 'delete' ? 'Delete opening' : 'Edit opening');
+    if (mounted) setState(() {});
+  }
+
+  void _addOpeningOnWall(Room r, int wall, OpeningType type) {
+    final g = RoomGeom.of(r, p);
+    final len = g.edgeLen(wall);
+    final o = Opening(type: type, wall: wall);
+    if (type == OpeningType.window) {
+      o
+        ..width = 120
+        ..height = 120
+        ..sill = 100;
+    }
+    if (o.width > len - 10) o.width = math.max(30, len - 20).toDouble();
+    o.offset = ((len - o.width) / 2).roundToDouble();
+    // move clear of openings already on this wall
+    for (final x in r.openings.where((x) => x.wall == wall)) {
+      if (o.offset < x.offset + x.width && x.offset < o.offset + o.width) {
+        final after = x.offset + x.width + 10;
+        o.offset = after + o.width <= len ? after : math.max(0, x.offset - 10 - o.width).toDouble();
+      }
+    }
+    final err = _cmd.addOpening(r.id, o);
+    if (err != null) {
+      _toast(err);
+      return;
+    }
+    setState(() => _es.opening = o);
+    _toast('${o.label} added. Drag it to its place, or tap Edit for exact sizes.');
+  }
+
+  Future<void> _wallThickness(Room r, int wi) async {
+    final c = TextEditingController(
+        text: r.walls[wi].thickness?.toStringAsFixed(0) ?? '');
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Thickness of W${wi + 1}'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+              suffixText: 'cm', helperText: 'Empty = project default (${p.fmtLen(p.wallThickness)})'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (v == null) return;
+    final t = v.trim().isEmpty ? null : double.tryParse(v.replaceAll(',', '.'));
+    if (v.trim().isNotEmpty && t == null) return;
+    final err = _cmd.setWallThickness(r.id, wi, t);
+    if (err != null) _toast(err);
+    setState(() {});
+  }
+
+  static const _typeLabels = {
+    RoomType.living: 'Living',
+    RoomType.bedroom: 'Bedroom',
+    RoomType.kitchen: 'Kitchen',
+    RoomType.bathroom: 'Bathroom',
+    RoomType.corridor: 'Corridor',
+    RoomType.balcony: 'Balcony',
+    RoomType.storage: 'Storage',
+    RoomType.other: 'Other',
+  };
+
+  Future<void> _typeSheet(Room r) async {
+    final t = await showModalBottomSheet<RoomType>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Room type', style: AppText.h2),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final e in _typeLabels.entries)
+                ChoiceChip(
+                  label: Text(e.value),
+                  selected: r.type == e.key,
+                  onSelected: (_) => Navigator.pop(c, e.key),
+                ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+    if (t == null) return;
+    String? custom;
+    if (t == RoomType.other) {
+      final c = TextEditingController(text: r.customType ?? '');
+      custom = await showDialog<String>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('Type name'),
+          content: TextField(controller: c, autofocus: true, textCapitalization: TextCapitalization.words),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Skip')),
+            FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('OK')),
+          ],
+        ),
+      );
+    }
+    setState(() => _cmd.setRoomType(r.id, t, custom: custom == null || custom.isEmpty ? null : custom));
+  }
+
+  Future<void> _columnSize(StructColumn col) async {
+    final w = TextEditingController(text: col.width.toStringAsFixed(0));
+    final dd = TextEditingController(text: col.depth.toStringAsFixed(0));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Column size'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+              controller: w,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                  labelText: col.shape == ColumnShape.circle ? 'Diameter' : 'Width', suffixText: 'cm')),
+          if (col.shape == ColumnShape.rectangle)
+            TextField(
+                controller: dd,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Depth', suffixText: 'cm')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final wv = double.tryParse(w.text.replaceAll(',', '.'));
+    final dv = double.tryParse(dd.text.replaceAll(',', '.'));
+    final err = _cmd.updateColumn(col.id, (c) {
+      if (wv != null) c.width = wv;
+      if (dv != null) c.depth = dv;
+    }, label: 'Column size');
+    if (err != null) _toast(err);
+    setState(() {});
+  }
+
+  void _addColumn() {
+    final c0 = _toWorld(Offset(_size.width / 2, _size.height / 2));
+    final c = StructColumn(x: c0.dx.roundToDouble(), y: c0.dy.roundToDouble(), width: 30, depth: 30);
+    final err = _cmd.addColumn(c);
+    if (err != null) {
+      _toast(err);
+      return;
+    }
+    setState(() => _es
+      ..clear()
+      ..column = c);
+    _toast('Column added. Drag it to its place.');
+  }
+
+  void _addMenu() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.straighten),
+            title: const Text('Measure a room'),
+            subtitle: const Text('Shape, wall by wall, or a sketch'),
+            onTap: () {
+              Navigator.pop(c);
+              _addRoom();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.pentagon_outlined),
+            title: const Text('Draw a room on the plan'),
+            subtitle: const Text('Tap the corners, or draw the outline'),
+            onTap: () {
+              Navigator.pop(c);
+              _setTool(Tool.room);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.crop_square),
+            title: const Text('Column'),
+            onTap: () {
+              Navigator.pop(c);
+              _addColumn();
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
+  void _suggestionSheet(SharedWall sw) {
+    final a = p.rooms[sw.roomA], b = p.rooms[sw.roomB];
+    final t = ApartmentGeometry.of(p).rooms[sw.roomA].thick[sw.edgeA];
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('One wall or two?', style: AppText.h2),
+            const SizedBox(height: 8),
+            Text('"${a.name}" W${sw.edgeA + 1} and "${b.name}" W${sw.edgeB + 1} face each other. '
+                'The gap is ${p.fmtLen(sw.thickness)}; the wall is set to ${p.fmtLen(t)}.'),
+            const SizedBox(height: 4),
+            Text('Joining uses the measured gap as the wall thickness. Nothing moves.',
+                style: AppText.caption),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    Navigator.pop(c);
+                    setState(() => _cmd.rejectWalls(sw));
+                  },
+                  child: const Text('Keep separate'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () {
+                    Navigator.pop(c);
+                    setState(() => _cmd.joinWalls(sw));
+                  },
+                  child: const Text('Join as one wall'),
+                ),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
   }
 
   @override
@@ -719,11 +1717,11 @@ class _PlanScreenState extends State<PlanScreen> {
           ),
         ],
       ),
-      floatingActionButton: _sel == null && _tool == Tool.move
+      floatingActionButton: _es.isEmpty && _tool == Tool.move && !_editingDim
           ? FloatingActionButton.extended(
-              onPressed: _addRoom,
+              onPressed: _addMenu,
               icon: const Icon(Icons.add),
-              label: const Text('Add room'))
+              label: const Text('Add'))
           : null,
       body: Column(children: [
         Expanded(
@@ -745,6 +1743,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     onScaleUpdate: _onUpdate,
                     onScaleEnd: _onEnd,
                     onTapUp: _onTap,
+                    onLongPressStart: _onLongPress,
                     child: ClipRect(
                       child: ColoredBox(
                         color: AppColors.canvas,
@@ -755,7 +1754,8 @@ class _PlanScreenState extends State<PlanScreen> {
                             selected: sel,
                             liveStroke: _live,
                             markers: [for (final i in apt.issues) i.at],
-                            grid: AppSettings.instance.showGrid),
+                            grid: AppSettings.instance.showGrid,
+                            overlay: _overlay(apt)),
                         child: const SizedBox.expand(),
                       ),
                       ),
@@ -765,7 +1765,7 @@ class _PlanScreenState extends State<PlanScreen> {
               ),
               if (p.rooms.isEmpty)
                 Center(
-                    child: Text('Tap "Add room" to draw your first room.',
+                    child: Text('Tap "Add" to measure your first room,\nor pick the room tool and draw it.',
                         textAlign: TextAlign.center,
                         style: AppText.body.copyWith(color: AppColors.inkMuted))),
               Positioned(
@@ -781,7 +1781,9 @@ class _PlanScreenState extends State<PlanScreen> {
                 left: 12,
                 top: 12,
                 child: Column(children: [
-                  _toolBtn(Tool.move, Icons.pan_tool_alt_outlined, 'Move / select'),
+                  _toolBtn(Tool.move, Icons.pan_tool_alt_outlined, 'Select / move'),
+                  _toolBtn(Tool.room, Icons.pentagon_outlined, 'Draw a room'),
+                  _toolBtn(Tool.dimension, Icons.straighten, 'Add a dimension'),
                   _toolBtn(Tool.pen, Icons.edit, 'Draw'),
                   _toolBtn(Tool.text, Icons.text_fields, 'Write text'),
                   _toolBtn(Tool.eraser, Icons.auto_fix_normal, 'Eraser'),
@@ -799,25 +1801,22 @@ class _PlanScreenState extends State<PlanScreen> {
                 child: Center(
                   child: _tool != Tool.move
                       ? _toolOptions()
-                      : _sel != null
+                      : _hint != null || !_es.isEmpty
                           ? Card(
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                child: Text(
-                                    _sel!.locked
-                                        ? 'This room is locked'
-                                        : 'Drag the selected room to move it',
+                                child: Text(_hint ?? _selectionHint(),
                                     style: Theme.of(context).textTheme.bodySmall),
                               ),
                             )
-                          : apt.issues.isEmpty
+                          : apt.issues.isEmpty && apt.suggestions.isEmpty
                               ? const SizedBox.shrink()
                               : ActionChip(
                                   avatar: const Icon(Icons.warning_amber,
                                       size: 18, color: AppColors.warning),
-                                  label: Text(apt.issues.length == 1
+                                  label: Text(_checkCount(apt) == 1
                                       ? '1 thing to check'
-                                      : '${apt.issues.length} things to check'),
+                                      : '${_checkCount(apt)} things to check'),
                                   onPressed: () => _issuesSheet(apt),
                                 ),
                 ),
@@ -825,51 +1824,7 @@ class _PlanScreenState extends State<PlanScreen> {
             ]);
           }),
         ),
-        if (_sel != null && sel != null)
-          Container(
-            decoration: const BoxDecoration(
-              color: AppColors.surface1,
-              border: Border(top: BorderSide(color: AppColors.outline)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 4, 6),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Row(children: [
-                    Expanded(
-                      child: Text(_sel!.name,
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.title),
-                    ),
-                    Text(sel.closed ? '${sel.area.toStringAsFixed(2)} m²' : 'Not closed',
-                        style: AppText.numeric.copyWith(color: AppColors.goldLight)),
-                    IconButton(
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close),
-                        onPressed: () => setState(() => _sel = null)),
-                  ]),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(children: [
-                      if (!AppSettings.instance.isPro) ...[
-                        _action(Icons.door_front_door_outlined, 'Door',
-                            () => _addOpening(_sel!, OpeningType.door)),
-                        _action(Icons.window_outlined, 'Window',
-                            () => _addOpening(_sel!, OpeningType.window)),
-                      ],
-                      _action(Icons.edit_outlined, 'Edit', () => _editRoom(_sel!)),
-                      _action(Icons.rotate_90_degrees_cw, 'Rotate', () => _rotate(_sel!)),
-                      _action(_sel!.locked ? Icons.lock : Icons.lock_open,
-                          _sel!.locked ? 'Unlock' : 'Lock', () => _toggleLock(_sel!)),
-                      _action(Icons.copy, 'Duplicate', () => _duplicate(_sel!)),
-                      _action(Icons.delete_outline, 'Delete', () => _delete(_sel!),
-                          color: AppColors.error),
-                    ]),
-                  ),
-                ]),
-              ),
-            ),
-          ),
+        _bottomBar(sel),
       ]),
     );
   }

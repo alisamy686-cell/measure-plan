@@ -42,10 +42,16 @@ class ProjectCommands {
 
   // ------------------------------------------------------------ room geometry
 
-  String? setWallLength(String roomId, int wall, double cm, LengthPolicy policy) =>
+  String? setWallLength(String roomId, int wall, double cm, LengthPolicy policy,
+          {MeasureSource source = MeasureSource.manuallyCorrected, String? quality}) =>
       _run('Wall ${wall + 1} = ${cm.toStringAsFixed(1)} cm', () {
         final r = _room(roomId);
-        final res = pe.setWallLength(r, wall, cm, policy);
+        final res = pe.setWallLength(r, wall, cm, policy, source: source);
+        if (res.ok && quality != null) {
+          final w = r.walls[wall];
+          final last = w.corrections.isNotEmpty ? w.corrections.removeLast() : null;
+          if (last != null) w.corrections.add(Measurement(last.value, last.source, last.at, quality: quality));
+        }
         if (!res.ok) return res.reason;
         return _propagate(r);
       });
@@ -56,6 +62,13 @@ class ProjectCommands {
         if (!res.ok) return res.reason;
         return _propagate(r);
       });
+
+  /// Ends a live drag that changed [r] directly (corner, opening): keeps
+  /// joined walls connected and records one undo step.
+  void finishLive(Room r, String label) {
+    _propagate(r);
+    _h.checkpoint(label);
+  }
 
   String? addVertex(String roomId, int edge, double t) => _run('Add corner', () {
         final res = insertVertex(_room(roomId), edge, t);
@@ -323,27 +336,35 @@ class ProjectCommands {
         return null;
       });
 
+  String? updateDimension(String id, void Function(DimensionNote d) change) =>
+      _run('Edit dimension', () {
+        change(p.dimensions.firstWhere((x) => x.id == id));
+        return null;
+      });
+
   String? deleteDimension(String id) => _run('Delete dimension', () {
         p.dimensions.removeWhere((d) => d.id == id);
         return null;
       });
 
-  /// Highest-quality label for a wall's source, for the inline editor.
+  static String sourceName(MeasureSource s) => switch (s) {
+        MeasureSource.arMeasured => 'AR',
+        MeasureSource.manuallyEntered => 'typed',
+        MeasureSource.manuallyCorrected => 'corrected',
+        MeasureSource.imported => 'imported',
+        MeasureSource.derived => 'drawn',
+      };
+
+  /// Where a wall's current length came from, for the editor.
   static String sourceLabel(Wall w) {
-    final m = w.corrections.isNotEmpty ? w.corrections.last : w.measured;
-    if (m == null) return w.sketched ? 'estimated' : 'typed';
-    final src = switch (m.source) {
-      MeasureSource.arMeasured => 'AR',
-      MeasureSource.manuallyEntered => 'typed',
-      MeasureSource.manuallyCorrected => 'corrected',
-      MeasureSource.imported => 'imported',
-      MeasureSource.derived => 'estimated',
-    };
+    final last = w.corrections.isNotEmpty ? w.corrections.last : w.measured;
+    if (last == null) return w.sketched ? 'estimated' : 'typed';
+    final q = last.quality == null ? '' : ' (${last.quality})';
     final orig = w.measured;
-    if (orig != null && w.corrections.isNotEmpty) {
-      return '$src · first ${orig.value.toStringAsFixed(1)} (${orig.source == MeasureSource.arMeasured ? 'AR' : 'typed'})';
+    if (orig != null && w.corrections.isNotEmpty && (orig.value - w.length).abs() > 0.05) {
+      return '${sourceName(last.source)}$q · was ${orig.value.toStringAsFixed(1)} ${sourceName(orig.source)}';
     }
-    return src;
+    return '${sourceName(last.source)}$q';
   }
 
   static double clampAngle(double d) => math.max(-180, math.min(180, d));
