@@ -1141,8 +1141,9 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
               final g = RoomGeom.of(r, p);
               return ListTile(
                 title: Text(r.name),
+                leading: Icon(_typeIcons[r.type] ?? Icons.crop_square, color: AppColors.goldLight),
                 subtitle: Text(g.closed
-                    ? '${g.area.toStringAsFixed(2)} m² · ${r.walls.length} walls · ${r.openings.length} openings'
+                    ? '${_typeLabels[r.type]} · ${g.area.toStringAsFixed(2)} m² · ${r.walls.length} walls · ${r.openings.length} openings'
                     : 'Not closed (${r.walls.length} walls)'),
                 trailing: g.closed && g.misclosure > 5
                     ? const Icon(Icons.warning_amber, color: AppColors.warning)

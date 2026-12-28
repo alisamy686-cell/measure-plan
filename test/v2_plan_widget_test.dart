@@ -35,12 +35,10 @@ void main() {
     return t.getTopLeft(find.byKey(const Key('planCanvas'))) + h.toScreen(world);
   }
 
+  // Saves started under the fake test clock can't be awaited here; the
+  // temp folder is left to the OS.
   Future<void> done(WidgetTester t) async {
     await t.pumpWidget(const SizedBox());
-    await t.runAsync(() async {
-      await Storage.flushAll();
-      await tmp.delete(recursive: true);
-    });
   }
 
   testWidgets('tap a length label, type 4.5 m, Apply → one undo step', (t) async {
@@ -49,6 +47,7 @@ void main() {
     final g = RoomGeom.of(r, p);
     await t.tapAt(at(t, wallLabelAt(g, 0)));
     await t.pump();
+    await t.pump(const Duration(milliseconds: 400)); // the Add button animates out
     expect(find.byKey(const Key('dimField')), findsOneWidget);
     await t.tap(find.text('m'));
     await t.pump();
