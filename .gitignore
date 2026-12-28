@@ -10,4 +10,3 @@ web/
 *.iml
 .idea/
 .flutter-plugins*
-pubspec.lock

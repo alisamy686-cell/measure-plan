@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -36,7 +35,6 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
   late final _height = TextEditingController(text: _fmt(r.height));
   final Map<Wall, FocusNode> _focus = {};
   int? _activeWall;
-  Timer? _debounce;
   bool _arOk = false;
 
   static String _fmt(double v) =>
@@ -55,9 +53,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
-    r.walls.removeWhere((w) => w.length <= 0);
-    _cleanOpenings();
+    r.removeEmptyWalls();
     Storage.save(p);
     for (final f in _focus.values) {
       f.dispose();
@@ -78,8 +74,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
 
   void _changed() {
     setState(() {});
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 600), () => Storage.save(p));
+    Storage.save(p); // queued + coalesced in Storage, safe to call often
   }
 
   void _addWall({int? at, bool focus = true}) {
@@ -99,13 +94,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
   }
 
   void _removeWall(int i) {
-    setState(() {
-      r.walls.removeAt(i);
-      r.openings.removeWhere((o) => o.wall == i);
-      for (final o in r.openings) {
-        if (o.wall > i) o.wall--;
-      }
-    });
+    setState(() => r.removeWallAt(i));
     _changed();
   }
 

@@ -7,6 +7,9 @@ on:
 permissions:
   contents: write
 
+env:
+  FLUTTER_VERSION: '3.50.4'
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,28 +23,43 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
 
       - name: Generate Android project
-        run: flutter create --platforms=android --org com.measureplan --project-name measure_plan .
+        run: flutter create --platforms=android --org com.archmixdesign --project-name measure_plan .
 
-      - name: Add AR measuring screen
+      - name: Add native code, signing and fonts
+        env:
+          MP_KEYSTORE_BASE64: ${{ secrets.MP_KEYSTORE_BASE64 }}
+          MP_KEYSTORE_PASSWORD: ${{ secrets.MP_KEYSTORE_PASSWORD }}
         run: python3 tool/patch_android.py
 
+      - name: Tests
+        run: flutter test
+
       - name: Build release APK
-        run: flutter build apk --release && cp build/app/outputs/flutter-apk/app-release.apk MeasurePlan.apk
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }}
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          cp build/app/outputs/flutter-apk/app-release.apk MeasurePlan.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: MeasurePlan-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: MeasurePlan.apk
 
-      - name: Publish APK as release
+      - name: Publish release (main only)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: MeasurePlan build ${{ github.run_number }}
+          tag_name: v${{ env.VERSION }}-${{ github.run_number }}${{ env.SIGNING == 'release' && '' || '-dev' }}
+          name: MeasurePlan ${{ env.VERSION }} (build ${{ github.run_number }})${{ env.SIGNING == 'release' && '' || ' – dev key' }}
+          prerelease: ${{ env.SIGNING != 'release' }}
+          make_latest: ${{ env.SIGNING == 'release' }}
+          body: |
+            Version ${{ env.VERSION }}, build ${{ github.run_number }}, signing: ${{ env.SIGNING }}.
+            App id: com.archmixdesign.measure_plan
           files: MeasurePlan.apk
-          make_latest: true

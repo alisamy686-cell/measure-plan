@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../files.dart';
 
 import '../models.dart';
 import '../storage.dart';
@@ -24,7 +27,66 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<void> _load() async {
     final p = await Storage.loadAll();
-    if (mounted) setState(() => _projects = p);
+    if (!mounted) return;
+    setState(() => _projects = p);
+    final msgs = [
+      if (Storage.recovered.isNotEmpty)
+        'Restored from backup: ${Storage.recovered.join(', ')}',
+      if (Storage.quarantined.isNotEmpty)
+        '${Storage.quarantined.length} damaged project file(s) could not be opened '
+            'and were set aside (projects/_corrupt).',
+    ];
+    if (msgs.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(msgs.join('\n')), duration: const Duration(seconds: 8)));
+    }
+  }
+
+  void _toast(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> _shareFile(String path, String subject) async {
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(path, mimeType: 'application/json')],
+      subject: subject,
+    ));
+  }
+
+  Future<void> _exportOne(Project p) async {
+    final f = await Storage.exportProject(p);
+    await _shareFile(f.path, '${p.name} – MeasurePlan project');
+  }
+
+  Future<void> _backupAll() async {
+    final list = _projects ?? [];
+    if (list.isEmpty) {
+      _toast('There are no projects to back up yet.');
+      return;
+    }
+    final f = await Storage.exportAll(list);
+    await _shareFile(f.path, 'MeasurePlan backup (${list.length} projects)');
+  }
+
+  Future<void> _import() async {
+    String? text;
+    try {
+      text = await NativeFiles.pickText();
+    } catch (e) {
+      _toast('$e');
+      return;
+    }
+    if (text == null) return;
+    try {
+      final incoming = Storage.parseImport(text);
+      final ids = {for (final p in _projects ?? <Project>[]) p.id};
+      final n = await Storage.importProjects(incoming, ids);
+      await _load();
+      _toast(n == 1 ? '1 project imported' : '$n projects imported');
+    } on FormatException {
+      _toast('This file is not a MeasurePlan project (.mplan).');
+    } catch (e) {
+      _toast('Import failed: $e');
+    }
   }
 
   Future<void> _new() async {
@@ -54,6 +116,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
+              leading: const Icon(Icons.ios_share),
+              title: const Text('Export project file (.mplan)'),
+              onTap: () => Navigator.pop(c, 'export')),
+          ListTile(
               leading: const Icon(Icons.copy),
               title: const Text('Duplicate'),
               onTap: () => Navigator.pop(c, 'dup')),
@@ -64,7 +130,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         ]),
       ),
     );
-    if (a == 'dup') {
+    if (a == 'export') {
+      await _exportOne(p);
+    } else if (a == 'dup') {
       final c = Project.fromJson(p.toJson())
         ..id = newId()
         ..name = '${p.name} (copy)';
@@ -100,7 +168,21 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 .contains(_query.toLowerCase()))
         .toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('MeasurePlan')),
+      appBar: AppBar(
+        title: const Text('MeasurePlan'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'import') _import();
+              if (v == 'backup') _backupAll();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'import', child: Text('Import project / backup')),
+              PopupMenuItem(value: 'backup', child: Text('Back up all projects')),
+            ],
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _new,
         icon: const Icon(Icons.add),

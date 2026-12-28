@@ -451,8 +451,7 @@ class _PlanScreenState extends State<PlanScreen> {
   Future<void> _editRoom(Room r) async {
     await Navigator.push(context,
         MaterialPageRoute(builder: (_) => RoomEditorScreen(project: p, room: r)));
-    r.walls.removeWhere((w) => w.length <= 0);
-    r.openings.removeWhere((o) => o.wall >= r.walls.length);
+    r.removeEmptyWalls();
     if (r.walls.isEmpty) {
       p.rooms.remove(r);
       if (identical(_sel, r)) _sel = null;
@@ -582,6 +581,13 @@ class _PlanScreenState extends State<PlanScreen> {
           PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'dxf') _exportDxf();
+              if (v == 'mplan') {
+                final f = await Storage.exportProject(p);
+                await SharePlus.instance.share(ShareParams(
+                  files: [XFile(f.path, mimeType: 'application/json')],
+                  subject: '${p.name} – MeasurePlan project',
+                ));
+              }
               if (v == 'info') {
                 await Navigator.push(context,
                     MaterialPageRoute(builder: (_) => ProjectInfoScreen(project: p)));
@@ -597,6 +603,7 @@ class _PlanScreenState extends State<PlanScreen> {
                   value: 'dxf',
                   enabled: p.rooms.isNotEmpty,
                   child: const Text('Export DXF (AutoCAD)')),
+              const PopupMenuItem(value: 'mplan', child: Text('Export project file (.mplan)')),
               CheckedPopupMenuItem(value: 'snap', checked: _snap, child: const Text('Snap rooms')),
               PopupMenuItem(
                   value: 'clear',

@@ -1,4 +1,4 @@
-package com.measureplan.measure_plan
+package com.archmixdesign.measure_plan
 
 import android.Manifest
 import android.app.Activity

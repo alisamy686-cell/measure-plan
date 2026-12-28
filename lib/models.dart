@@ -137,6 +137,24 @@ class Room {
         adjustClosure: j['adjustClosure'] as bool? ?? true,
       );
 
+  /// Removes the wall at [i] and keeps every opening on its own wall:
+  /// openings on the removed wall are dropped, later ones shift down by one.
+  void removeWallAt(int i) {
+    walls.removeAt(i);
+    openings.removeWhere((o) => o.wall == i);
+    for (final o in openings) {
+      if (o.wall > i) o.wall--;
+    }
+  }
+
+  /// Removes walls with no length (left over from editing), re-indexing openings.
+  void removeEmptyWalls() {
+    for (var i = walls.length - 1; i >= 0; i--) {
+      if (walls[i].length <= 0) removeWallAt(i);
+    }
+    openings.removeWhere((o) => o.wall < 0 || o.wall >= walls.length);
+  }
+
   Room copy() => Room.fromJson(toJson())
     ..id = newId()
     ..openings = openings.map((o) => o.copy()).toList();
