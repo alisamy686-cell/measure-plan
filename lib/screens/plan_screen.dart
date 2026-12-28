@@ -1030,7 +1030,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
               leading: const Icon(Icons.join_inner, color: AppColors.goldLight),
               title: Text(pro
                   ? 'Possible shared wall: ${p.rooms[sw.roomA].name} W${sw.edgeA + 1} / '
-                      '${p.rooms[sw.roomB].name} W${sw.edgeB + 1} (gap ${p.fmtLen(sw.thickness)})'
+                      '${p.rooms[sw.roomB].name} W${sw.edgeB + 1} (gap ${sw.thickness.toStringAsFixed(1)} cm)'
                   : '"${p.rooms[sw.roomA].name}" and "${p.rooms[sw.roomB].name}" may share a wall'),
               onTap: () {
                 Navigator.pop(c);
@@ -1756,7 +1756,7 @@ class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
             Text('One wall or two?', style: AppText.h2),
             const SizedBox(height: 8),
             Text('"${a.name}" W${sw.edgeA + 1} and "${b.name}" W${sw.edgeB + 1} face each other. '
-                'The gap is ${p.fmtLen(sw.thickness)}; the wall is set to ${p.fmtLen(t)}.'),
+                'The gap is ${sw.thickness.toStringAsFixed(1)} cm; the wall is set to ${t.toStringAsFixed(1)} cm.'),
             const SizedBox(height: 4),
             Text('Joining uses the measured gap as the wall thickness. Nothing moves.',
                 style: AppText.caption),

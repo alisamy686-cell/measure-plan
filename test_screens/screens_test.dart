@@ -223,10 +223,10 @@ void main() {
     await open(t, p);
     await t.tapAt(at(t, const Offset(200, 150)));
     await t.pump();
-    final g = await t.startGesture(at(t, const Offset(0, 0)));
+    final g = await t.startGesture(at(t, const Offset(400, 0))); // top-right corner of Bedroom
     await t.pump();
     for (var i = 1; i <= 8; i++) {
-      await g.moveTo(at(t, Offset(-30.0 * i, -20.0 * i)));
+      await g.moveTo(at(t, Offset(400 + 4.0 * i, -22.0 * i)));
       await t.pump();
     }
     await shot(t, '12_corner_drag');
