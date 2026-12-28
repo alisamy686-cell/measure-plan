@@ -2,7 +2,8 @@ name: Baseline (analyze + test)
 
 on:
   push:
-    branches: ['audit/**']
+    branches: ['audit/**', 'feature/**']
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -12,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
       - run: flutter --version
@@ -22,6 +24,8 @@ jobs:
             curl -fsSL -o assets/fonts/$f https://github.com/google/fonts/raw/main/ofl/amiri/$f
           done
       - run: flutter pub get
+      - name: Print lock file
+        run: echo '-----LOCK-----' && cat pubspec.lock && echo '-----END-----'
       - name: flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings | tee analyze.txt
         continue-on-error: true
