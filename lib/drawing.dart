@@ -229,8 +229,8 @@ Drawing buildDrawing(Project proj,
       }
 
       // centre line (DXF reference); a shared wall is written once
-      final shares = apt.sharesOf(ri, i);
-      if (shares.every((s) => ri < s.otherRoom)) {
+      final cShares = apt.sharesOf(ri, i);
+      if (cShares.every((s) => ri < s.otherRoom)) {
         final cOff = nOut * (g.thick[i] / 2);
         walls.add(PLine(Layer.centerline, a + cOff, b + cOff));
       }
