@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../ar.dart';
+import '../../core/history.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../drawing.dart';
 import '../../models.dart';
-import '../../storage.dart';
 import '../../widgets/plan_painter.dart';
 
 /// Simple-mode wall entry: one wall per step, plain words, big inputs.
@@ -53,7 +53,8 @@ class _GuidedWallsScreenState extends State<GuidedWallsScreen> {
     _len.text = l > 0 ? (l == l.roundToDouble() ? l.toStringAsFixed(0) : l.toStringAsFixed(1)) : '';
   }
 
-  void _save() => Storage.save(widget.project);
+  void _save() =>
+      History.of(widget.project).checkpoint('Measure walls', mergeKey: 'guided:${r.id}');
 
   void _setLength(String v) {
     setState(() => _wall.length = double.tryParse(v) ?? 0);

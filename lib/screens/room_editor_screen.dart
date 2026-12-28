@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../ar.dart';
 import '../core/app_settings.dart';
+import '../core/history.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../drawing.dart';
@@ -45,6 +46,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _h.addListener(_onHistory);
     ArMeasure.isSupported().then((v) {
       if (mounted) setState(() => _arOk = v);
     });
@@ -55,6 +57,7 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
 
   @override
   void dispose() {
+    _h.removeListener(_onHistory);
     r.removeEmptyWalls();
     Storage.save(p);
     for (final f in _focus.values) {
@@ -74,9 +77,21 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
         return f;
       });
 
+  History get _h => History.of(p);
+
+  /// Records the change for undo/redo (typing bursts merge into one step) and saves.
   void _changed() {
     setState(() {});
-    Storage.save(p); // queued + coalesced in Storage, safe to call often
+    _h.checkpoint('Edit ${r.name}', mergeKey: 'room:${r.id}');
+  }
+
+  void _onHistory() {
+    if (!mounted) return;
+    // The room may have been restored to an older state: re-sync the fields.
+    if (_name.text != r.name) _name.text = r.name;
+    final h = _fmt(r.height);
+    if (_height.text != h) _height.text = h;
+    setState(() {});
   }
 
   void _addWall({int? at, bool focus = true}) {
@@ -275,6 +290,14 @@ class _RoomEditorScreenState extends State<RoomEditorScreen> {
       appBar: AppBar(
         title: Text(r.name),
         actions: [
+          IconButton(
+              tooltip: 'Undo',
+              icon: const Icon(Icons.undo),
+              onPressed: _h.canUndo ? _h.undo : null),
+          IconButton(
+              tooltip: 'Redo',
+              icon: const Icon(Icons.redo),
+              onPressed: _h.canRedo ? _h.redo : null),
           IconButton(
               tooltip: 'Rectangle',
               icon: const Icon(Icons.crop_square),

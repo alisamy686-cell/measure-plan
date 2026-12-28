@@ -9,17 +9,28 @@ String newId() =>
     DateTime.now().microsecondsSinceEpoch.toRadixString(36) +
     math.Random().nextInt(1 << 20).toRadixString(36);
 
+/// Current JSON schema. 1 = MeasurePlan 1.0 (no field), 2 = wall ids,
+/// opening.wallId, schemaVersion, unknown keys preserved.
+const kSchemaVersion = 2;
+
+/// Keys a class reads itself; anything else in the JSON is kept in `extra`
+/// and written back unchanged (forward compatibility).
+Map<String, dynamic> _extra(Map<String, dynamic> j, Set<String> known) =>
+    {for (final e in j.entries) if (!known.contains(e.key)) e.key: e.value};
+
 class Wall {
+  String id; // stable reference (schema 2)
   double length; // cm, as measured
   double turn; // degrees to turn after this wall: +90 = right, -90 = left
   double? thickness; // cm, null = project default
 
-  Wall({this.length = 0, this.turn = 90, this.thickness});
+  Wall({String? id, this.length = 0, this.turn = 90, this.thickness}) : id = id ?? newId();
 
   Map<String, dynamic> toJson() =>
-      {'length': length, 'turn': turn, 'thickness': thickness};
+      {'id': id, 'length': length, 'turn': turn, 'thickness': thickness};
 
   factory Wall.fromJson(Map<String, dynamic> j) => Wall(
+        id: j['id'] as String?,
         length: (j['length'] as num?)?.toDouble() ?? 0,
         turn: (j['turn'] as num?)?.toDouble() ?? 90,
         thickness: (j['thickness'] as num?)?.toDouble(),
@@ -96,6 +107,7 @@ class Room {
   double x, y; // placement on the plan, cm
   double rotation; // degrees
   bool adjustClosure; // distribute the closing error over all walls
+  Map<String, dynamic> extra; // unknown JSON keys, kept as they are
 
   Room({
     String? id,
@@ -107,37 +119,64 @@ class Room {
     this.y = 0,
     this.rotation = 0,
     this.adjustClosure = true,
+    Map<String, dynamic>? extra,
   })  : id = id ?? newId(),
         walls = walls ?? [],
-        openings = openings ?? [];
+        openings = openings ?? [],
+        extra = extra ?? {};
+
+  static const _keys = {
+    'id', 'name', 'height', 'walls', 'openings', 'x', 'y', 'rotation', 'adjustClosure',
+  };
 
   Map<String, dynamic> toJson() => {
+        ...extra,
         'id': id,
         'name': name,
         'height': height,
         'walls': walls.map((w) => w.toJson()).toList(),
-        'openings': openings.map((o) => o.toJson()).toList(),
+        'openings': [
+          for (final o in openings)
+            {
+              ...o.toJson(),
+              if (o.wall >= 0 && o.wall < walls.length) 'wallId': walls[o.wall].id,
+            }
+        ],
         'x': x,
         'y': y,
         'rotation': rotation,
         'adjustClosure': adjustClosure,
       };
 
-  factory Room.fromJson(Map<String, dynamic> j) => Room(
-        id: j['id'] as String?,
-        name: j['name'] as String? ?? 'Room',
-        height: (j['height'] as num?)?.toDouble() ?? 280,
-        walls: ((j['walls'] as List?) ?? [])
-            .map((e) => Wall.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
-        openings: ((j['openings'] as List?) ?? [])
-            .map((e) => Opening.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
-        x: (j['x'] as num?)?.toDouble() ?? 0,
-        y: (j['y'] as num?)?.toDouble() ?? 0,
-        rotation: (j['rotation'] as num?)?.toDouble() ?? 0,
-        adjustClosure: j['adjustClosure'] as bool? ?? true,
-      );
+  factory Room.fromJson(Map<String, dynamic> j) {
+    final walls = ((j['walls'] as List?) ?? [])
+        .map((e) => Wall.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    final rawOpenings = ((j['openings'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e));
+    final openings = <Opening>[];
+    for (final m in rawOpenings) {
+      final o = Opening.fromJson(m);
+      // Schema 2: the wall id wins over the index if both exist.
+      final wid = m['wallId'] as String?;
+      if (wid != null) {
+        final i = walls.indexWhere((w) => w.id == wid);
+        if (i >= 0) o.wall = i;
+      }
+      openings.add(o);
+    }
+    return Room(
+      id: j['id'] as String?,
+      name: j['name'] as String? ?? 'Room',
+      height: (j['height'] as num?)?.toDouble() ?? 280,
+      walls: walls,
+      openings: openings,
+      x: (j['x'] as num?)?.toDouble() ?? 0,
+      y: (j['y'] as num?)?.toDouble() ?? 0,
+      rotation: (j['rotation'] as num?)?.toDouble() ?? 0,
+      adjustClosure: j['adjustClosure'] as bool? ?? true,
+      extra: _extra(j, _keys),
+    );
+  }
 
   /// Removes the wall at [i] and keeps every opening on its own wall:
   /// openings on the removed wall are dropped, later ones shift down by one.
@@ -259,6 +298,15 @@ class Project {
   List<Stroke> strokes;
   List<Note> notes;
   DateTime updated;
+  Map<String, dynamic> extra; // unknown JSON keys, kept as they are
+
+  /// Schema of the file this project was read from (1 for MeasurePlan 1.0).
+  int loadedSchema;
+
+  static const _keys = {
+    'schemaVersion', 'id', 'name', 'address', 'client', 'engineer', 'date', 'northAngle',
+    'wallThickness', 'paper', 'unit', 'rooms', 'strokes', 'notes', 'updated',
+  };
 
   Project({
     String? id,
@@ -275,7 +323,10 @@ class Project {
     List<Stroke>? strokes,
     List<Note>? notes,
     DateTime? updated,
+    Map<String, dynamic>? extra,
+    this.loadedSchema = kSchemaVersion,
   })  : id = id ?? newId(),
+        extra = extra ?? {},
         date = date ?? DateTime.now(),
         rooms = rooms ?? [],
         strokes = strokes ?? [],
@@ -283,6 +334,8 @@ class Project {
         updated = updated ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
+        ...extra,
+        'schemaVersion': kSchemaVersion,
         'id': id,
         'name': name,
         'address': address,
@@ -320,6 +373,8 @@ class Project {
             .map((e) => Note.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
         updated: DateTime.tryParse(j['updated'] as String? ?? ''),
+        extra: _extra(j, _keys),
+        loadedSchema: (j['schemaVersion'] as num?)?.toInt() ?? 1,
       );
 
   String fmtLen(double cm) =>

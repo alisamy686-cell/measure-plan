@@ -136,9 +136,9 @@ void main() {
           '${Project.fromJson(jsonDecode(a)).strokes.first.pts.first}');
     });
 
-    test('no schemaVersion field exists yet', () {
+    test('schemaVersion is written (intended change in Sprint 3: was absent in 1.0)', () {
       final p = Project();
-      expect(p.toJson().containsKey('schemaVersion'), isFalse);
+      expect(p.toJson()['schemaVersion'], 2);
     });
 
     test('Room.copy gives new ids', () {

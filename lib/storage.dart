@@ -86,7 +86,18 @@ class Storage {
           quarantined.add(name);
         }
       }
-      if (p != null) out.add(p);
+      if (p != null) {
+        // Older schema: keep a one-time copy of the original file before the
+        // next save rewrites it in the new format (ARCHITECTURE_PROPOSAL §3.3).
+        if (p.loadedSchema < kSchemaVersion) {
+          try {
+            final b = await _dir('_backup');
+            final copy = File('${b.path}/${p.id}.v${p.loadedSchema}.json');
+            if (!await copy.exists() && await f.exists()) await f.copy(copy.path);
+          } catch (_) {}
+        }
+        out.add(p);
+      }
     }
     out.sort((a, b) => b.updated.compareTo(a.updated));
     return out;

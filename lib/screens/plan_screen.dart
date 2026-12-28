@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/app_settings.dart';
+import '../core/history.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../drawing.dart';
@@ -58,22 +59,40 @@ class _PlanScreenState extends State<PlanScreen> {
   Stroke? _live;
   int? _drawPointer;
   final Set<int> _pointers = {};
-  final List<String> _history = []; // annotation ids, for undo
 
   Offset _toWorld(Offset s) => (s - _t) / _s;
 
   void _modeChanged() => setState(() {});
 
+  History get _h => History.of(p);
+
+  /// Records the change for undo/redo (and saves).
+  void _done(String label, {String? mergeKey}) => _h.checkpoint(label, mergeKey: mergeKey);
+
   @override
   void initState() {
     super.initState();
     AppSettings.instance.addListener(_modeChanged);
+    _h.addListener(_modeChanged);
   }
 
   @override
   void dispose() {
     AppSettings.instance.removeListener(_modeChanged);
+    _h.removeListener(_modeChanged);
     super.dispose();
+  }
+
+  void _undo() {
+    _h.undo();
+    if (_sel != null && !p.rooms.contains(_sel)) _sel = null;
+    setState(() {});
+  }
+
+  void _redo() {
+    _h.redo();
+    if (_sel != null && !p.rooms.contains(_sel)) _sel = null;
+    setState(() {});
   }
 
   void _fit() {
@@ -88,7 +107,6 @@ class _PlanScreenState extends State<PlanScreen> {
     });
   }
 
-  Future<void> _save() => Storage.save(p);
 
   // ---------------------------------------------------------------- gestures
   void _onStart(ScaleStartDetails d) {
@@ -137,14 +155,14 @@ class _PlanScreenState extends State<PlanScreen> {
   void _onEnd(ScaleEndDetails d) {
     if (_dragNote != null) {
       _dragNote = null;
-      _save();
+      _done('Move note');
       return;
     }
     if (_drag != null) {
       if (_snap) _snapRoom(_drag!);
       _drag = null;
       setState(() {});
-      _save();
+      _done('Move room');
     }
   }
 
@@ -202,7 +220,6 @@ class _PlanScreenState extends State<PlanScreen> {
     if (n != null) p.notes.remove(n);
     if (p.strokes.length + p.notes.length != before) {
       setState(() {});
-      _save();
     }
   }
 
@@ -214,6 +231,7 @@ class _PlanScreenState extends State<PlanScreen> {
     final w = _toWorld(e.localPosition);
     if (_pointers.length > 1) {
       if (_live != null) setState(() => _live = null);
+      if (_drawPointer != null) _done('Erase');
       _drawPointer = null;
       return;
     }
@@ -248,20 +266,11 @@ class _PlanScreenState extends State<PlanScreen> {
       setState(() {
         _live = null;
         p.strokes.add(s);
-        _history.add(s.id);
       });
-      _save();
+      _done('Draw');
+    } else {
+      _done('Erase');
     }
-  }
-
-  void _undo() {
-    if (_history.isEmpty) return;
-    final id = _history.removeLast();
-    setState(() {
-      p.strokes.removeWhere((s) => s.id == id);
-      p.notes.removeWhere((n) => n.id == id);
-    });
-    _save();
   }
 
   Future<void> _clearDrawings() async {
@@ -279,9 +288,8 @@ class _PlanScreenState extends State<PlanScreen> {
       setState(() {
         p.strokes.clear();
         p.notes.clear();
-        _history.clear();
       });
-      _save();
+      _done('Clear drawings');
     }
   }
 
@@ -341,13 +349,12 @@ class _PlanScreenState extends State<PlanScreen> {
         } else {
           final n = Note(p: at, text: c.text.trimRight(), color: color, size: size);
           p.notes.add(n);
-          _history.add(n.id);
         }
       });
     } else {
       return;
     }
-    _save();
+    _done(existing == null ? 'Add note' : 'Edit note');
   }
 
   void _setTool(Tool t) => setState(() {
@@ -426,11 +433,6 @@ class _PlanScreenState extends State<PlanScreen> {
                 padding: EdgeInsets.symmetric(horizontal: 6),
                 child: Text('Touch a drawing or note to erase it'),
               ),
-            IconButton(
-              tooltip: 'Undo',
-              onPressed: _history.isEmpty ? null : _undo,
-              icon: const Icon(Icons.undo),
-            ),
           ]),
         ),
       ),
@@ -483,7 +485,7 @@ class _PlanScreenState extends State<PlanScreen> {
       p.rooms.remove(r);
       if (identical(_sel, r)) _sel = null;
     }
-    await _save();
+    _done('Edit room');
     setState(() {});
   }
 
@@ -501,6 +503,7 @@ class _PlanScreenState extends State<PlanScreen> {
     }
     p.rooms.add(r);
     _sel = r;
+    _done('Add room');
     final simple = !AppSettings.instance.isPro;
     if (res.wallByWall && simple) {
       await Navigator.push(context,
@@ -510,11 +513,9 @@ class _PlanScreenState extends State<PlanScreen> {
         p.rooms.remove(r);
         _sel = null;
       }
-      await _save();
+      _done('Measure walls');
     } else if (res.wallByWall || !simple) {
       await _editRoom(r);
-    } else {
-      await _save();
     }
     if (!mounted) return;
     setState(() {});
@@ -544,13 +545,13 @@ class _PlanScreenState extends State<PlanScreen> {
         MaterialPageRoute(
             builder: (_) => OpeningEditorScreen(project: p, room: r, opening: o, isNew: true)));
     if (res == 'save') r.openings.add(o);
-    await _save();
+    _done(type == OpeningType.door ? 'Add door' : 'Add window');
     if (mounted) setState(() {});
   }
 
   void _rotate(Room r) {
     setState(() => r.rotation = (r.rotation + 90) % 360);
-    _save();
+    _done('Rotate room');
   }
 
   void _duplicate(Room r) {
@@ -562,7 +563,7 @@ class _PlanScreenState extends State<PlanScreen> {
       p.rooms.add(c);
       _sel = c;
     });
-    _save();
+    _done('Duplicate room');
   }
 
   Future<void> _delete(Room r) async {
@@ -581,7 +582,13 @@ class _PlanScreenState extends State<PlanScreen> {
         p.rooms.remove(r);
         _sel = null;
       });
-      _save();
+      _done('Delete room');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('"${r.name}" deleted'),
+          action: SnackBarAction(label: 'Undo', onPressed: _undo),
+        ));
+      }
     }
   }
 
@@ -667,7 +674,7 @@ class _PlanScreenState extends State<PlanScreen> {
               if (v == 'info') {
                 await Navigator.push(context,
                     MaterialPageRoute(builder: (_) => ProjectInfoScreen(project: p)));
-                await _save();
+                _done('Project info');
                 setState(() {});
               }
               if (v == 'snap') setState(() => _snap = !_snap);
@@ -750,6 +757,11 @@ class _PlanScreenState extends State<PlanScreen> {
                   _toolBtn(Tool.pen, Icons.edit, 'Draw'),
                   _toolBtn(Tool.text, Icons.text_fields, 'Write text'),
                   _toolBtn(Tool.eraser, Icons.auto_fix_normal, 'Eraser'),
+                  const SizedBox(height: 10),
+                  _histBtn(Icons.undo, _h.canUndo ? 'Undo: ${_h.undoLabel}' : 'Undo',
+                      _h.canUndo ? _undo : null),
+                  _histBtn(Icons.redo, _h.canRedo ? 'Redo: ${_h.redoLabel}' : 'Redo',
+                      _h.canRedo ? _redo : null),
                 ]),
               ),
               Positioned(
@@ -819,6 +831,27 @@ class _PlanScreenState extends State<PlanScreen> {
       ]),
     );
   }
+
+  Widget _histBtn(IconData icon, String tip, VoidCallback? onTap) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Material(
+          color: AppColors.surface1,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onTap,
+            child: Tooltip(
+              message: tip,
+              child: SizedBox(
+                width: 56,
+                height: 48,
+                child: Icon(icon,
+                    color: onTap == null ? AppColors.outlineStrong : AppColors.goldLight),
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _action(IconData icon, String label, VoidCallback onTap, {Color? color}) => InkWell(
         borderRadius: BorderRadius.circular(10),
