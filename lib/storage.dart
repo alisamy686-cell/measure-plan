@@ -34,6 +34,7 @@ class Storage {
 
   /// Tests can point storage at a temporary folder.
   static Future<Directory> Function() baseDir = getApplicationDocumentsDirectory;
+  static Future<Directory> Function() tempDir = getTemporaryDirectory;
 
   static Future<Directory> _dir([String? sub]) async {
     final base = await baseDir();
@@ -153,7 +154,7 @@ class Storage {
 
   /// Writes one project as a `.mplan` file in the temp folder.
   static Future<File> exportProject(Project p) async {
-    final dir = await getTemporaryDirectory();
+    final dir = await tempDir();
     final f = File('${dir.path}/${safeName(p.name)}.mplan');
     await f.writeAsString(jsonEncode({
       'format': exportFormat,
@@ -165,7 +166,7 @@ class Storage {
 
   /// Writes every project into one backup `.mplan` file.
   static Future<File> exportAll(List<Project> projects) async {
-    final dir = await getTemporaryDirectory();
+    final dir = await tempDir();
     final now = DateTime.now();
     final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
     final f = File('${dir.path}/MeasurePlan-backup-$stamp.mplan');

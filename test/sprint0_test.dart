@@ -47,6 +47,7 @@ void main() {
     setUp(() async {
       tmp = await Directory.systemTemp.createTemp('mp_test');
       Storage.baseDir = () async => tmp;
+      Storage.tempDir = () async => tmp;
     });
     tearDown(() async => tmp.delete(recursive: true));
 
