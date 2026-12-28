@@ -251,7 +251,8 @@ Drawing buildDrawing(Project proj,
     final xs = <double>{}, ys = <double>{};
     for (final g in apt.rooms) {
       if (!g.closed) continue;
-      for (final q in g.outer) {
+      // both wall faces: the chain reads wall / room / wall / room …
+      for (final q in [...g.outer, ...g.inner]) {
         xs.add((q.dx * 2).roundToDouble() / 2);
         ys.add((q.dy * 2).roundToDouble() / 2);
       }
