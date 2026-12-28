@@ -44,7 +44,15 @@ class PlanScreen extends StatefulWidget {
   State<PlanScreen> createState() => _PlanScreenState();
 }
 
-class _PlanScreenState extends State<PlanScreen> {
+/// Test hook: maps model cm to the plan canvas (key 'planCanvas').
+abstract interface class PlanViewHandle {
+  Offset toScreen(Offset world);
+}
+
+class _PlanScreenState extends State<PlanScreen> implements PlanViewHandle {
+  @override
+  Offset toScreen(Offset world) => world * _s + _t;
+
   Project get p => widget.project;
   double _s = 1;
   Offset _t = Offset.zero;
@@ -1746,6 +1754,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     onLongPressStart: _onLongPress,
                     child: ClipRect(
                       child: ColoredBox(
+                        key: const Key('planCanvas'),
                         color: AppColors.canvas,
                         child: CustomPaint(
                         painter: PlanPainter(

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:measure_plan/core/app_settings.dart';
+import 'package:measure_plan/core/geometry/polygon_edit.dart';
 import 'package:measure_plan/core/geometry/shape_presets.dart';
 import 'package:measure_plan/core/theme/app_theme.dart';
 import 'package:measure_plan/features/room_builder/guided_walls_screen.dart';
@@ -180,5 +181,98 @@ void main() {
     await g.up();
     await t.pump();
     await shot(t, '09_sketch');
+  });
+
+  // ---------------------------------------------------------------- V2 editor
+  Offset at(WidgetTester t, Offset world) {
+    final h = t.state(find.byType(PlanScreen)) as PlanViewHandle;
+    return t.getTopLeft(find.byKey(const Key('planCanvas'))) + h.toScreen(world);
+  }
+
+  Future<void> open(WidgetTester t, Project p) async {
+    await phone(t);
+    await t.pumpWidget(app(PlanScreen(project: p)));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+  }
+
+  Future<void> settle(WidgetTester t) async {
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('10 wall selected', (t) async {
+    await open(t, _apartment());
+    await t.tapAt(at(t, const Offset(200, 150)));
+    await t.pump();
+    await t.tapAt(at(t, const Offset(406, 150) - const Offset(0, 0))); // right wall band of Bedroom
+    await settle(t);
+    await shot(t, '10_wall_selected');
+  });
+
+  testWidgets('11 inline length editor', (t) async {
+    await open(t, _apartment());
+    await t.tapAt(at(t, const Offset(200, 20))); // W1 label of Bedroom
+    await settle(t);
+    await shot(t, '11_length_editor');
+  });
+
+  testWidgets('12 corner drag', (t) async {
+    final p = _apartment();
+    await open(t, p);
+    await t.tapAt(at(t, const Offset(200, 150)));
+    await t.pump();
+    final g = await t.startGesture(at(t, const Offset(0, 0)));
+    await t.pump();
+    for (var i = 1; i <= 8; i++) {
+      await g.moveTo(at(t, Offset(-6.0 * i, -4.0 * i)));
+      await t.pump();
+    }
+    await shot(t, '12_corner_drag');
+    await g.up();
+    await t.pump();
+  });
+
+  testWidgets('13 draw room points', (t) async {
+    final p = _apartment();
+    await open(t, p);
+    await t.tap(find.byTooltip('Draw a room'));
+    await t.pump();
+    for (final w in const [Offset(624, 324), Offset(924, 324), Offset(924, 600)]) {
+      await t.tapAt(at(t, w));
+      await t.pump();
+    }
+    final g = await t.startGesture(at(t, const Offset(700, 560)));
+    await t.pump();
+    await g.moveTo(at(t, const Offset(640, 598)));
+    await t.pump();
+    await shot(t, '13_draw_room');
+    await g.cancel();
+    await t.pump();
+  });
+
+  testWidgets('14 columns, dimension, suggestion', (t) async {
+    final p = _apartment();
+    p.rooms[1].x = 415; // 15 cm gap instead of 12: suggestion, not automatic
+    p.columns.add(StructColumn(x: 412 + 6, y: 312, width: 30, depth: 30));
+    p.dimensions.add(DimensionNote(a: const Offset(0, 900), b: const Offset(600, 900), offset: 30));
+    final tri = roomFromWorldPoints(const [Offset(640, 340), Offset(980, 340), Offset(980, 640), Offset(760, 640)],
+        name: 'Terrace');
+    p.rooms.add(tri);
+    await open(t, p);
+    await shot(t, '14_columns_suggestion');
+    await t.tapAt(at(t, const Offset(408.5, 150)));
+    await settle(t);
+    await shot(t, '15_join_sheet');
+  });
+
+  testWidgets('16 multi-select', (t) async {
+    final p = _apartment();
+    await open(t, p);
+    await t.longPressAt(at(t, const Offset(200, 150)));
+    await t.pump();
+    await t.tapAt(at(t, const Offset(600, 150)));
+    await settle(t);
+    await shot(t, '16_multi_select');
   });
 }
