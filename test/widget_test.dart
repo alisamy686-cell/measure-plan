@@ -7,13 +7,16 @@ import 'package:measure_plan/storage.dart';
 
 void main() {
   testWidgets('app starts on the projects screen with an empty list', (tester) async {
-    final tmp = await Directory.systemTemp.createTemp('mp_widget');
+    final tmp = (await tester.runAsync(() => Directory.systemTemp.createTemp('mp_widget')))!;
     Storage.baseDir = () async => tmp;
     Storage.tempDir = () async => tmp;
-    await tester.pumpWidget(const MeasurePlanApp());
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    // Real file IO must run outside the fake test clock.
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const MeasurePlanApp());
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
     await tester.pump();
     expect(find.text('New project'), findsWidgets);
-    await tmp.delete(recursive: true);
-  });
+    await tester.runAsync(() => tmp.delete(recursive: true));
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
