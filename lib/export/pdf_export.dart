@@ -21,23 +21,28 @@ pw.Text _t(String s, pw.TextStyle style, {pw.TextAlign? align, int? maxLines}) =
 String fmtDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
-Future<Uint8List> buildPdf(Project p) async {
+Future<Uint8List> buildPdf(Project p, {DrawingProfile profile = DrawingProfile.survey}) async {
   final doc = pw.Document(
-      title: p.name, author: p.engineer, creator: 'MeasurePlan', subject: 'Floor plan');
+      title: p.name, author: p.engineer, creator: 'ARCHMIX MeasurePlan', subject: 'Floor plan');
   final fmt = (p.paper == 'A4' ? PdfPageFormat.a4 : PdfPageFormat.a3).landscape;
   final font = PdfFont.helvetica(doc.document);
   final bold = PdfFont.helveticaBold(doc.document);
   final arabic = pw.Font.ttf(await rootBundle.load('assets/fonts/Amiri-Regular.ttf'));
   final arabicBold = pw.Font.ttf(await rootBundle.load('assets/fonts/Amiri-Bold.ttf'));
-  final theme = pw.ThemeData.withFont(base: arabic, bold: arabicBold);
-  final drawing = buildDrawing(p);
+  // ARCHMIX fonts (DESIGN_SYSTEM §9): Jost for text, Marcellus for the project
+  // name, Amiri as fallback for Arabic (shaped by pw.Text).
+  final jost = pw.Font.ttf(await rootBundle.load('assets/fonts/Jost.ttf'));
+  final marcellus = pw.Font.ttf(await rootBundle.load('assets/fonts/Marcellus-Regular.ttf'));
+  final theme = pw.ThemeData.withFont(
+      base: jost, bold: jost, fontFallback: [arabic, arabicBold]);
+  final drawing = buildDrawing(p, profile: profile);
   final b = drawing.bounds;
 
-  const margin = 22.0, titleH = 58.0;
+  const margin = 22.0, titleH = 64.0;
   final areaW = fmt.width - 2 * margin;
   final areaH = fmt.height - 2 * margin - titleH - 6;
 
-  var scale = _scales.last;
+  int? scale; // null = does not fit any standard scale: drawn "NTS"
   for (final s in _scales) {
     final k = _ptPerCm / s;
     if (b.width * k <= areaW - 30 && b.height * k <= areaH - 30) {
@@ -45,7 +50,9 @@ Future<Uint8List> buildPdf(Project p) async {
       break;
     }
   }
-  final k = _ptPerCm / scale;
+  final k = scale != null
+      ? _ptPerCm / scale
+      : math.min((areaW - 30) / b.width, (areaH - 30) / b.height); // fit (TECHNICAL_AUDIT E1)
   final ox = (areaW - b.width * k) / 2, oy = (areaH - b.height * k) / 2;
   final textMul = p.paper == 'A3' ? 1.2 : 1.0;
 
@@ -130,12 +137,13 @@ Future<Uint8List> buildPdf(Project p) async {
     }
 
     _north(c, PdfPoint(size.x - 34, size.y - 38), p.northAngle, bold);
-    _scaleBar(c, PdfPoint(14, 16), scale, k, font);
+    if (scale != null) _scaleBar(c, PdfPoint(14, 16), scale, k, font);
   }
 
   final logo = pw.MemoryImage(
       (await rootBundle.load('assets/brand/logo_horizontal_black.png')).buffer.asUint8List());
-  final title = _titleBlock(p, scale, logo);
+  final drawingTitle = profile == DrawingProfile.architectural ? 'Architectural plan' : 'Survey plan';
+  final title = _titleBlock(p, scale, logo, drawingTitle, marcellus);
 
   // Room names / areas and user notes are laid out as widgets so Arabic text is shaped.
   final overlays = <pw.Widget>[];
@@ -149,13 +157,14 @@ Future<Uint8List> buildPdf(Project p) async {
           };
       final q = map(prim.p);
       overlays.add(pw.Positioned(
-        left: q.x - 100,
+        left: q.x - 70,
         top: areaH - q.y - fs * 0.8,
         child: pw.SizedBox(
-          width: 200,
+          width: 140,
+          // long names wrap to two lines instead of being cut (TECHNICAL_AUDIT E2)
           child: _t(prim.text,
               pw.TextStyle(fontSize: fs, fontWeight: prim.bold ? pw.FontWeight.bold : null),
-              align: pw.TextAlign.center, maxLines: 1),
+              align: pw.TextAlign.center, maxLines: 2),
         ),
       ));
     } else if (prim is PNote) {
@@ -260,7 +269,7 @@ Future<Uint8List> buildPdf(Project p) async {
     ),
     footer: (ctx) => pw.Align(
       alignment: pw.Alignment.centerRight,
-      child: pw.Text('Sheet ${ctx.pageNumber}',
+      child: pw.Text('Sheet ${ctx.pageNumber} of ${ctx.pagesCount}',
           style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
     ),
     build: (ctx) => [
@@ -280,6 +289,13 @@ Future<Uint8List> buildPdf(Project p) async {
         pw.SizedBox(height: 6),
         table(['Room', 'Type', 'Wall', 'Width cm', 'Height cm', 'Sill cm', 'From wall start cm', 'Opens'],
             opRows),
+      ],
+      if (p.revisions.isNotEmpty) ...[
+        pw.SizedBox(height: 16),
+        pw.Text('Revisions', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 6),
+        table(['Rev', 'Date', 'By', 'Description'],
+            [for (final r in p.revisions) [r.no, fmtDate(r.date), r.by, r.description]]),
       ],
       pw.SizedBox(height: 16),
       pw.Text(
@@ -389,40 +405,59 @@ void _scaleBar(PdfGraphics c, PdfPoint at, int scale, double k, PdfFont font) {
   c.drawString(font, 6, 'm   Scale 1:$scale', at.x + metres / step * segW + 6, at.y);
 }
 
-pw.Widget _titleBlock(Project p, int scale, pw.ImageProvider logo) {
-  pw.Widget cell(String label, String value, {int flex = 1}) => pw.Expanded(
+pw.Widget _titleBlock(
+    Project p, int? scale, pw.ImageProvider logo, String drawingTitle, pw.Font display) {
+  const line = PdfColors.grey700;
+  pw.Widget cell(String label, pw.Widget value, {int flex = 1}) => pw.Expanded(
         flex: flex,
         child: pw.Container(
-          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey700, width: 0.6)),
+          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: pw.BoxDecoration(border: pw.Border.all(color: line, width: 0.5)),
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             mainAxisAlignment: pw.MainAxisAlignment.center,
             children: [
               pw.Text(label.toUpperCase(),
-                  style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)),
-              pw.SizedBox(height: 2),
-              _t(value.isEmpty ? '-' : value,
-                  pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
-                  maxLines: 2),
+                  style: const pw.TextStyle(fontSize: 5.5, color: PdfColors.grey700, letterSpacing: 0.4)),
+              pw.SizedBox(height: 1.5),
+              value,
             ],
           ),
         ),
       );
+  pw.Widget v(String s, {double size = 8.5}) =>
+      _t(s.isEmpty ? '-' : s, pw.TextStyle(fontSize: size), maxLines: 1);
+
   return pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
     pw.Container(
-      width: 150,
-      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey700, width: 0.6)),
+      width: 130,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: line, width: 0.5)),
       child: pw.Center(child: pw.Image(logo, fit: pw.BoxFit.contain)),
     ),
-    cell('Project', p.name, flex: 3),
-    cell('Client', p.client, flex: 2),
-    cell('Address', p.address, flex: 3),
-    cell('Surveyed by', p.engineer, flex: 2),
-    cell('Date', fmtDate(p.date)),
-    cell('Scale', '1:$scale'),
-    cell('Net area', '${p.totalArea.toStringAsFixed(2)} m²'),
-    cell('Sheet', '1 – Floor plan'),
+    pw.Expanded(
+      child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+        pw.Expanded(
+          child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+            cell('Project', _t(p.name, pw.TextStyle(font: display, fontSize: 10.5), maxLines: 1), flex: 4),
+            cell('Client', v(p.client), flex: 3),
+            cell('Address', v(p.address), flex: 4),
+            cell('Net floor area', v('${p.totalArea.toStringAsFixed(2)} m²'), flex: 2),
+          ]),
+        ),
+        pw.Expanded(
+          child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+            cell('Drawing', v(drawingTitle), flex: 3),
+            cell('Dwg no.', v(p.drawingNo), flex: 3),
+            cell('Rev', v(p.currentRevision), flex: 1),
+            cell('Surveyed by', v(p.engineer), flex: 3),
+            cell('Date', v(fmtDate(p.date)), flex: 2),
+            cell('Scale', v(scale == null ? 'NTS' : '1:$scale'), flex: 2),
+            cell('Sheet', pw.Builder(builder: (ctx) => v('${ctx.pageNumber} of ${ctx.pagesCount}')),
+                flex: 2),
+          ]),
+        ),
+      ]),
+    ),
   ]);
 }

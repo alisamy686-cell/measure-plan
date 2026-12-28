@@ -295,6 +295,26 @@ class Note {
 
 bool isRtl(String s) => RegExp(r'[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]').hasMatch(s);
 
+/// A drawing revision for the title block (PRD FR-08).
+class Revision {
+  String no; // e.g. "A", "B"
+  DateTime date;
+  String by;
+  String description;
+  Revision({required this.no, DateTime? date, this.by = '', this.description = ''})
+      : date = date ?? DateTime.now();
+
+  Map<String, dynamic> toJson() =>
+      {'no': no, 'date': date.toIso8601String(), 'by': by, 'description': description};
+
+  factory Revision.fromJson(Map<String, dynamic> j) => Revision(
+        no: j['no'] as String? ?? '',
+        date: DateTime.tryParse(j['date'] as String? ?? ''),
+        by: j['by'] as String? ?? '',
+        description: j['description'] as String? ?? '',
+      );
+}
+
 class Project {
   String id;
   String name;
@@ -310,6 +330,8 @@ class Project {
   List<Stroke> strokes;
   List<Note> notes;
   DateTime updated;
+  String drawingNo; // title block, e.g. AMX-012-A-101
+  List<Revision> revisions;
   Map<String, dynamic> extra; // unknown JSON keys, kept as they are
 
   /// Schema of the file this project was read from (1 for MeasurePlan 1.0).
@@ -318,6 +340,7 @@ class Project {
   static const _keys = {
     'schemaVersion', 'id', 'name', 'address', 'client', 'engineer', 'date', 'northAngle',
     'wallThickness', 'paper', 'unit', 'rooms', 'strokes', 'notes', 'updated',
+    'drawingNo', 'revisions',
   };
 
   Project({
@@ -337,7 +360,10 @@ class Project {
     DateTime? updated,
     Map<String, dynamic>? extra,
     this.loadedSchema = kSchemaVersion,
+    this.drawingNo = '',
+    List<Revision>? revisions,
   })  : id = id ?? newId(),
+        revisions = revisions ?? [],
         extra = extra ?? {},
         date = date ?? DateTime.now(),
         rooms = rooms ?? [],
@@ -361,6 +387,8 @@ class Project {
         'rooms': rooms.map((r) => r.toJson()).toList(),
         'strokes': strokes.map((s) => s.toJson()).toList(),
         'notes': notes.map((n) => n.toJson()).toList(),
+        if (drawingNo.isNotEmpty) 'drawingNo': drawingNo,
+        if (revisions.isNotEmpty) 'revisions': revisions.map((r) => r.toJson()).toList(),
         'updated': updated.toIso8601String(),
       };
 
@@ -387,7 +415,13 @@ class Project {
         updated: DateTime.tryParse(j['updated'] as String? ?? ''),
         extra: _extra(j, _keys),
         loadedSchema: (j['schemaVersion'] as num?)?.toInt() ?? 1,
+        drawingNo: j['drawingNo'] as String? ?? '',
+        revisions: ((j['revisions'] as List?) ?? [])
+            .map((e) => Revision.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
       );
+
+  String get currentRevision => revisions.isEmpty ? '-' : revisions.last.no;
 
   String fmtLen(double cm) =>
       unit == 'cm' ? cm.toStringAsFixed(0) : (cm / 100).toStringAsFixed(2);

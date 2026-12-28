@@ -84,7 +84,13 @@ double upright(double a) {
   return a;
 }
 
-Drawing buildDrawing(Project proj, {bool overallDims = true}) {
+/// What a drawing shows (ARCHITECTURE_PROPOSAL §5 render profiles).
+/// survey: every measured wall length + chained and overall dimensions.
+/// architectural: clean plan, chained and overall dimensions only.
+enum DrawingProfile { survey, architectural }
+
+Drawing buildDrawing(Project proj,
+    {bool overallDims = true, DrawingProfile profile = DrawingProfile.survey}) {
   final bands = <Prim>[], fills = <Prim>[], walls = <Prim>[], masks = <Prim>[], lines = <Prim>[];
   final dims = <Prim>[], texts = <Prim>[];
   Rect? box;
@@ -221,6 +227,7 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
       }
 
       // wall length label (measured value), inside the room
+      if (profile == DrawingProfile.architectural) continue;
       final mid = (a + b) / 2 + nIn * 20;
       final ang = upright(math.atan2(u.dy, u.dx));
       final measured = room.walls[i].length;
@@ -239,25 +246,20 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
   final b = box ?? const Rect.fromLTWH(0, 0, 500, 400);
 
   if (overallDims && box != null) {
-    const off = 70.0, tick = 12.0;
-    // top
-    final y = b.top - off;
-    dims.add(PLine(Layer.dims, Offset(b.left, y), Offset(b.right, y)));
-    for (final xx in [b.left, b.right]) {
-      dims.add(PLine(Layer.dims, Offset(xx, b.top - 10), Offset(xx, y - 15)));
-      dims.add(PLine(Layer.dims, Offset(xx - tick, y + tick), Offset(xx + tick, y - tick)));
+    // Chained dimensions (every wall corner along each side) and the overall
+    // dimension outside them (TECHNICAL_AUDIT E4).
+    final xs = <double>{}, ys = <double>{};
+    for (final g in apt.rooms) {
+      if (!g.closed) continue;
+      for (final q in g.outer) {
+        xs.add((q.dx * 2).roundToDouble() / 2);
+        ys.add((q.dy * 2).roundToDouble() / 2);
+      }
     }
-    dims.add(PText(Layer.dims, Offset(b.center.dx, y - 18),
-        proj.fmtLen(b.width), 0, TextSize.medium));
-    // left
-    final x = b.left - off;
-    dims.add(PLine(Layer.dims, Offset(x, b.top), Offset(x, b.bottom)));
-    for (final yy in [b.top, b.bottom]) {
-      dims.add(PLine(Layer.dims, Offset(b.left - 10, yy), Offset(x - 15, yy)));
-      dims.add(PLine(Layer.dims, Offset(x - tick, yy + tick), Offset(x + tick, yy - tick)));
-    }
-    dims.add(PText(Layer.dims, Offset(x - 18, b.center.dy),
-        proj.fmtLen(b.height), -math.pi / 2, TextSize.medium));
+    _chain(dims, proj, xs.toList()..sort(), b.top - 38, horizontal: true, from: b.top);
+    _chain(dims, proj, [b.left, b.right], b.top - 76, horizontal: true, from: b.top, big: true);
+    _chain(dims, proj, ys.toList()..sort(), b.left - 38, horizontal: false, from: b.left);
+    _chain(dims, proj, [b.top, b.bottom], b.left - 76, horizontal: false, from: b.left, big: true);
   }
 
   final annots = <Prim>[];
@@ -289,4 +291,32 @@ Drawing buildDrawing(Project proj, {bool overallDims = true}) {
   // the neighbouring room (shared walls, ARCHITECTURE_PROPOSAL §4.3).
   return Drawing(
       [...bands, ...fills, ...walls, ...masks, ...lines, ...dims, ...texts, ...annots], full);
+}
+
+/// One dimension chain: [at] is the line's y (horizontal) or x (vertical),
+/// [from] the drawing edge the extension lines start near.
+void _chain(List<Prim> out, Project proj, List<double> stops, double at,
+    {required bool horizontal, required double from, bool big = false}) {
+  // drop stops closer than 1 cm to the previous one
+  final s = <double>[];
+  for (final v in stops) {
+    if (s.isEmpty || v - s.last >= 1) s.add(v);
+  }
+  if (s.length < 2) return;
+  const tick = 10.0;
+  Offset p(double along, double across) =>
+      horizontal ? Offset(along, across) : Offset(across, along);
+  out.add(PLine(Layer.dims, p(s.first, at), p(s.last, at)));
+  for (final v in s) {
+    final dir = at < from ? 1.0 : -1.0;
+    out.add(PLine(Layer.dims, p(v, from - dir * 8), p(v, at - dir * 8)));
+    out.add(PLine(Layer.dims, p(v, at) + Offset(-tick, tick), p(v, at) + Offset(tick, -tick)));
+  }
+  for (var i = 0; i + 1 < s.length; i++) {
+    final len = s[i + 1] - s[i];
+    if (len < 35 && !big) continue; // too short to label
+    final mid = (s[i] + s[i + 1]) / 2;
+    out.add(PText(Layer.dims, p(mid, at - 15), proj.fmtLen(len), horizontal ? 0 : -math.pi / 2,
+        big ? TextSize.medium : TextSize.small));
+  }
 }

@@ -29,6 +29,7 @@ jobs:
           cd test_screens/shots
           pdftoppm -png -r 50 sample_A3.pdf sample_A3
           pdftoppm -png -r 70 sample_A4.pdf sample_A4
+          pdftoppm -png -r 50 sample_arch.pdf sample_arch
           python3 ../../tool/render_exports.py sample.dxf | tee dxf_audit.txt
       - name: Publish to the 'screenshots' branch
         run: |

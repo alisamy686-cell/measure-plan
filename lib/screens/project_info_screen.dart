@@ -18,6 +18,8 @@ class _ProjectInfoScreenState extends State<ProjectInfoScreen> {
   late final _address = TextEditingController(text: widget.project.address);
   late final _client = TextEditingController(text: widget.project.client);
   late final _engineer = TextEditingController(text: widget.project.engineer);
+  late final _dwg = TextEditingController(text: widget.project.drawingNo);
+  late final List<Revision> _revs = [...widget.project.revisions];
   late final _north =
       TextEditingController(text: widget.project.northAngle.toStringAsFixed(0));
   late final _thick =
@@ -37,10 +39,37 @@ class _ProjectInfoScreenState extends State<ProjectInfoScreen> {
       ..wallThickness = double.tryParse(_thick.text) ?? 12
       ..date = _date
       ..paper = _paper
-      ..unit = _unit;
+      ..unit = _unit
+      ..drawingNo = _dwg.text.trim()
+      ..revisions = _revs;
     p.updated = DateTime.now();
     AppSettings.instance.rememberEngineer(p.engineer);
     Navigator.pop(context, true);
+  }
+
+  Future<void> _addRevision() async {
+    final next = _revs.isEmpty
+        ? 'A'
+        : String.fromCharCode((_revs.last.no.codeUnitAt(0) + 1).clamp(65, 90));
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Revision $next'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'What changed?', hintText: 'e.g. Kitchen re-measured'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      setState(() => _revs.add(Revision(no: next, by: _engineer.text.trim(), description: c.text.trim())));
+    }
   }
 
   String? _num(String? v) =>
@@ -115,6 +144,35 @@ class _ProjectInfoScreenState extends State<ProjectInfoScreen> {
             ),
           ]),
           gap,
+          if (AppSettings.instance.isPro) ...[
+            TextFormField(
+                controller: _dwg,
+                decoration: const InputDecoration(
+                    labelText: 'Drawing number', hintText: 'e.g. AMX-012-A-101')),
+            gap,
+            Row(children: [
+              const Expanded(child: Text('Revisions')),
+              TextButton.icon(
+                onPressed: _addRevision,
+                icon: const Icon(Icons.add),
+                label: const Text('Add revision'),
+              ),
+            ]),
+            for (final r in _revs.reversed)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(radius: 14, child: Text(r.no)),
+                title: Text(r.description.isEmpty ? 'Revision ${r.no}' : r.description),
+                subtitle: Text('${r.date.day}/${r.date.month}/${r.date.year}'
+                    '${r.by.isEmpty ? '' : ' · ${r.by}'}'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() => _revs.remove(r)),
+                ),
+              ),
+            gap,
+          ],
           const Text('Paper size'),
           const SizedBox(height: 6),
           SegmentedButton<String>(

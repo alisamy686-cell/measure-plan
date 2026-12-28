@@ -152,7 +152,9 @@ class History extends ChangeNotifier {
       ..northAngle = src.northAngle
       ..wallThickness = src.wallThickness
       ..paper = src.paper
-      ..unit = src.unit;
+      ..unit = src.unit
+      ..drawingNo = src.drawingNo
+      ..revisions = src.revisions;
 
     final rooms = {for (final r in dst.rooms) r.id: r};
     dst.rooms

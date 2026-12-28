@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:measure_plan/core/geometry/shape_presets.dart';
+import 'package:measure_plan/drawing.dart';
 import 'package:measure_plan/export/dxf_export.dart';
 import 'package:measure_plan/export/pdf_export.dart';
 import 'package:measure_plan/models.dart';
@@ -40,6 +41,15 @@ void main() {
     p.paper = 'A4';
     File('${dir.path}/sample_A4.pdf').writeAsBytesSync(await buildPdf(p));
     File('${dir.path}/sample.dxf').writeAsStringSync(buildDxf(p));
+    p
+      ..paper = 'A3'
+      ..drawingNo = 'AMX-012-A-101'
+      ..revisions.addAll([
+        Revision(no: 'A', by: 'Eng. X', description: 'First survey'),
+        Revision(no: 'B', by: 'Eng. X', description: 'Kitchen re-measured'),
+      ]);
+    File('${dir.path}/sample_arch.pdf')
+        .writeAsBytesSync(await buildPdf(p, profile: DrawingProfile.architectural));
     expect(rootBundle, isNotNull);
   });
 }
