@@ -100,13 +100,13 @@ void main() {
       expect(setWallLength(r, 0, 450, LengthPolicy.moveCorner).ok, isTrue);
       expect(r.vertices[1].p, const Offset(450, 0));
       expect(r.vertices[2].p, const Offset(420, 300));
-      expect(r.walls[1].length, closeTo(300.0015, 1e-3));
+      expect(r.walls[1].length, closeTo(301.4963, 1e-3)); // sqrt(30² + 300²)
     });
 
     test('an edit that would self-intersect is refused and changes nothing', () {
       final r = poly(const [Offset(0, 0), Offset(400, 0), Offset(400, 300), Offset(0, 300)]);
       final before = jsonEncode(r.toJson());
-      final res = moveVertex(r, 2, const Offset(-100, -50));
+      final res = moveVertex(r, 2, const Offset(200, -100)); // crosses the top wall
       expect(res.ok, isFalse);
       expect(res.reason, isNotEmpty);
       expect(jsonEncode(r.toJson()), before);
@@ -145,7 +145,7 @@ void main() {
       final c = ProjectCommands(p);
       expect(c.setWallLength(r.id, 0, 450, LengthPolicy.keepAngles), isNull);
       expect(r.isPolygon, isTrue); // converted by the edit
-      expect(c.moveVertex(r.id, 2, const Offset(-200, -200)), isNotNull); // invalid
+      expect(c.moveVertex(r.id, 2, const Offset(200, -100)), isNotNull); // invalid
       h.undo();
       expect(snap(p), s0);
       expect(r.isPolygon, isFalse);

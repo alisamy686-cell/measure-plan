@@ -35,7 +35,7 @@ void main() {
         }
       }
       final out = p.toJson();
-      expect(out['schemaVersion'], 2);
+      expect(out['schemaVersion'], 3);
       final room = (out['rooms'] as List).first as Map<String, dynamic>;
       final op = (room['openings'] as List)[1] as Map<String, dynamic>;
       expect(op['wallId'], (room['walls'] as List)[2]['id']);

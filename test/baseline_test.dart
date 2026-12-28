@@ -138,7 +138,7 @@ void main() {
 
     test('schemaVersion is written (intended change in Sprint 3: was absent in 1.0)', () {
       final p = Project();
-      expect(p.toJson()['schemaVersion'], 2);
+      expect(p.toJson()['schemaVersion'], 3); // V2: schema 3
     });
 
     test('Room.copy gives new ids', () {
