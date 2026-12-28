@@ -80,6 +80,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 400));
     });
     await t.pump();
+    await t.runAsync(() async {
+      for (final e in find.byType(Image).evaluate()) {
+        await precacheImage((e.widget as Image).image, e);
+      }
+    });
+    await t.pump();
     await shot(t, '01_projects_empty');
   });
 
@@ -112,7 +118,7 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 50));
     final size = t.view.physicalSize / t.view.devicePixelRatio;
-    await t.tapAt(Offset(size.width * 0.3, size.height * 0.33));
+    await t.tapAt(Offset(size.width * 0.33, size.height * 0.42));
     await t.pump();
     await shot(t, '04_plan_selected');
   });

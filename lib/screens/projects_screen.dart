@@ -328,7 +328,7 @@ class _ProjectCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
             child: Text(
-              [if (p.client.isNotEmpty) p.client, '${p.rooms.length} rooms', _date(p.updated)].join('  ·  '),
+              [if (p.client.isNotEmpty) p.client, p.rooms.length == 1 ? '1 room' : '${p.rooms.length} rooms', _date(p.updated)].join('  ·  '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppText.caption,

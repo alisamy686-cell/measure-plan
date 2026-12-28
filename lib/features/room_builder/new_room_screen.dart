@@ -273,11 +273,26 @@ class _ShapeDiagram extends CustomPainter {
           ..strokeWidth = showLetters ? 4 : 3
           ..strokeJoin = StrokeJoin.miter);
     if (!showLetters) return;
+    final x0 = minX * s + off.dx, x1 = maxX * s + off.dx;
+    final y0 = minY * s + off.dy, y1 = maxY * s + off.dy;
     for (final e in (_edges[type] ?? const <String, int>{}).entries) {
       final a = sp[e.value], b = sp[(e.value + 1) % sp.length];
       final d = b - a;
       final n = Offset(d.dy, -d.dx) / d.distance; // outward for clockwise
-      final c = (a + b) / 2 + n * 20;
+      final mid = (a + b) / 2;
+      // Put every letter outside the outline on its own side, so letters of
+      // short inner edges (cut-outs, recesses) never collide.
+      final c = n.dy.abs() > n.dx.abs()
+          ? Offset(mid.dx, n.dy < 0 ? y0 - 22 : y1 + 22)
+          : Offset(n.dx > 0 ? x1 + 22 : x0 - 22, mid.dy);
+      if ((c - mid).distance > 30) {
+        canvas.drawLine(
+            mid,
+            c,
+            Paint()
+              ..color = AppColors.boundary
+              ..strokeWidth = 1);
+      }
       canvas.drawCircle(c, 13, Paint()..color = AppColors.goldDark);
       final tp = TextPainter(
         text: TextSpan(text: e.key, style: AppText.bodyStrong.copyWith(color: AppColors.paper, fontSize: 14)),
