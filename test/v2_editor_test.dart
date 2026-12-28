@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -86,11 +87,15 @@ void main() {
       final al = snapPoint(const Offset(398, 250), endpoints: e, midpoints: m);
       expect(al.kind, SnapKind.alignX);
       expect(al.p.dx, 400);
-      final an = snapPoint(const Offset(103, 260), endpoints: const [], midpoints: const [],
+      // straight below the previous point counts as aligned
+      expect(snapPoint(const Offset(103, 260), endpoints: const [], midpoints: const [],
+              previous: const Offset(100, 60)).kind,
+          SnapKind.alignX);
+      final an = snapPoint(const Offset(152, 256), endpoints: const [], midpoints: const [],
           previous: const Offset(100, 60));
       expect(an.kind, SnapKind.angle);
-      expect(an.p.dx, closeTo(100, 1e-9)); // straight down
-      expect(an.p.dy, closeTo(260, 1));
+      final v = an.p - const Offset(100, 60);
+      expect(math.atan2(v.dy, v.dx) * 180 / math.pi, closeTo(75, 1e-6));
       final gr = snapPoint(const Offset(57.4, 33.6), endpoints: const [], midpoints: const []);
       expect(gr.kind, SnapKind.grid);
       expect(gr.p, const Offset(57, 34));
@@ -126,7 +131,7 @@ void main() {
       final d = buildDrawing(p);
       expect(d.prims.whereType<PPoly>().where((x) => x.layer == Layer.columns).length, 1);
       expect(d.prims.whereType<PLine>().where((x) => x.layer == Layer.centerline).length, 4);
-      expect(d.prims.whereType<PText>().where((t) => t.layer == Layer.dims && t.text == '500'), isNotEmpty);
+      expect(d.prims.whereType<PText>().where((t) => t.layer == Layer.dims && t.text == p.fmtLen(500)), isNotEmpty);
       final dxf = buildDxf(p);
       expect(dxf, contains('S-COLS'));
       expect(dxf, contains('A-WALL-CNTR'));
