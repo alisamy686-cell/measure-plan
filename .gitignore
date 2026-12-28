@@ -7,7 +7,6 @@ linux/
 macos/
 windows/
 web/
-test/
 *.iml
 .idea/
 .flutter-plugins*
