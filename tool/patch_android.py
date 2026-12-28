@@ -17,6 +17,7 @@ import pathlib
 import re
 import shutil
 import sys
+import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -52,8 +53,17 @@ def fonts():
         if dst.exists() and dst.stat().st_size > 10000:
             continue
         print("downloading", url)
-        with urllib.request.urlopen(url, timeout=60) as r:
-            dst.write_bytes(r.read())
+        for attempt in range(6):  # GitHub raw sometimes answers 503 under load
+            try:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    dst.write_bytes(r.read())
+                break
+            except Exception as e:
+                if attempt == 5:
+                    raise
+                wait = 5 * (attempt + 1)
+                print(f"  retry in {wait}s ({e})")
+                time.sleep(wait)
         if dst.stat().st_size < 10000:
             sys.exit(f"font download failed: {name}")
     print("fonts ready")
